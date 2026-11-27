@@ -27,13 +27,16 @@
 // AyuGram includes
 #include "ayu/ayu_ui_settings.h"
 
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif // Q_OS_WIN
 
 void style_InitFontsResource() {
-#ifdef Q_OS_MAC // Use resources from the .app bundle on macOS.
+#ifdef Q_OS_MACOS // Use resources from the .app bundle on macOS.
 
 	base::RegisterBundledResources(u"lib_ui.rcc"_q);
 
-#else // Q_OS_MAC
+#else // Q_OS_MACOS
 
 #ifndef LIB_UI_USE_PACKAGED_FONTS
 	Q_INIT_RESOURCE(fonts);
@@ -42,7 +45,7 @@ void style_InitFontsResource() {
 	Q_INIT_RESOURCE(win);
 #endif // Q_OS_WIN
 
-#endif // Q_OS_MAC
+#endif // Q_OS_MACOS
 }
 
 namespace style {
@@ -165,6 +168,19 @@ bool LoadCustomFont(const QString &filePath) {
 	}();
 
 	return family;
+}
+
+[[nodiscard]] bool FontSmoothingDisabled() {
+#ifdef Q_OS_WIN
+	static const auto result = [] {
+		BOOL enabled = TRUE;
+		SystemParametersInfo(SPI_GETFONTSMOOTHING, 0, &enabled, 0);
+		return !enabled;
+	}();
+	return result;
+#else // Q_OS_WIN
+	return false;
+#endif // Q_OS_WIN
 }
 
 struct Metrics {
@@ -317,7 +333,10 @@ struct Metrics {
 	auto font = QFont(QFont().family());
 
 	const auto monospace = (flags & FontFlag::Monospace) != 0;
-	const auto system = !monospace && (family == SystemFontTag());
+	// Open Sans has no horizontal hints for rendering without smoothing
+	const auto system = !monospace
+		&& ((family == SystemFontTag())
+			|| (family.isEmpty() && FontSmoothingDisabled()));
 	const auto overriden = !monospace && !system && !family.isEmpty();
 	if (monospace) {
 		font.setFamily(MonospaceFont());
@@ -406,7 +425,7 @@ void StartFonts() {
 		// https://qt-project.atlassian.net/browse/QTBUG-94756
 		u"Nirmala UI"_q,
 	});
-#elif defined Q_OS_MAC // Q_OS_WIN
+#elif defined Q_OS_MACOS // Q_OS_WIN
 	const auto list = QStringList{
 		u"STIXGeneral"_q,
 		u".SF NS Text"_q,
@@ -414,7 +433,7 @@ void StartFonts() {
 		u"Lucida Grande"_q,
 	};
 	QFont::insertSubstitutions(name, list);
-#endif // Q_OS_MAC
+#endif // Q_OS_MACOS
 }
 
 void DestroyFonts() {

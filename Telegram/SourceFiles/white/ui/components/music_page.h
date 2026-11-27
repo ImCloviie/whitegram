@@ -110,6 +110,8 @@ private:
 		Fn<void(QString)> done);
 	void raiseIsland();
 	void updateSearchField();
+	void repaintPage();
+	void paintFrame(QPainter &p);
 
 	[[nodiscard]] std::vector<Track> visibleTracks() const;
 	[[nodiscard]] const Playlist *openedPlaylist() const;
@@ -213,6 +215,8 @@ private:
 	mutable base::flat_map<int, QFont> _fonts;
 
 	base::unique_qptr<Ui::PopupMenu> _menu;
+	QImage _frame;
+	bool _frameDirty = true;
 
 };
 

@@ -257,17 +257,24 @@ MusicPage::MusicPage(
 	_saved = SavedTracks(_session);
 	SavedTracksChanges(_session) | rpl::on_next([=] {
 		_saved = SavedTracks(_session);
-		update();
+		repaintPage();
 	}, lifetime());
 
 	Library::Instance().load(_session);
 	rpl::merge(
 		Library::Instance().changes(),
 		Queue::Instance().changes(),
-		CoverLoaded() | rpl::to_empty,
-		_session->downloaderTaskFinished()
+		CoverLoaded() | rpl::to_empty
 	) | rpl::on_next([=] {
-		update();
+		repaintPage();
+	}, lifetime());
+	_session->downloaderTaskFinished(
+	) | rpl::filter([=] {
+		return ranges::any_of(_media, [](const auto &pair) {
+			return !pair.second->thumbnail();
+		});
+	}) | rpl::on_next([=] {
+		repaintPage();
 	}, lifetime());
 
 	const auto shownError = std::make_shared<QString>();
@@ -282,7 +289,7 @@ MusicPage::MusicPage(
 	Media::Player::instance()->updatedNotifier(
 	) | rpl::on_next([=](const Media::Player::TrackState &) {
 		if (stripHeight() > 0.) {
-			update(0, height() - int(stripHeight()), width(), int(stripHeight()));
+			repaintPage();
 		}
 	}, lifetime());
 
@@ -290,7 +297,7 @@ MusicPage::MusicPage(
 		if (!_searchPending && !Queue::Instance().preparing()) {
 			_spinner.stop();
 		}
-		update();
+		repaintPage();
 	});
 }
 
@@ -328,7 +335,7 @@ void MusicPage::appear() {
 	setFocus();
 	updateSearchField();
 	_showAnimation.start(
-		[=] { update(); },
+		[=] { repaintPage(); },
 		0.,
 		1.,
 		kShowDuration,
@@ -347,7 +354,7 @@ void MusicPage::disappear() {
 	_searchField->hide();
 	_menu = nullptr;
 	_showAnimation.start([=] {
-		update();
+		repaintPage();
 		if (!_showAnimation.animating()) {
 			hide();
 			deleteLater();
@@ -381,7 +388,7 @@ void MusicPage::setSection(Section section, const QString &playlistId) {
 		setFocus();
 	}
 	_sectionAnimation.start(
-		[=] { update(); },
+		[=] { repaintPage(); },
 		0.,
 		1.,
 		kSectionDuration,
@@ -412,7 +419,7 @@ void MusicPage::runSearch() {
 	_searchPending = 0;
 	scrollTo(0., false);
 	if (query.isEmpty()) {
-		update();
+		repaintPage();
 		return;
 	}
 	const auto external = (_source != Source::Telegram);
@@ -435,7 +442,7 @@ void MusicPage::runSearch() {
 	if (!_spinner.animating()) {
 		_spinner.start();
 	}
-	update();
+	repaintPage();
 }
 
 void MusicPage::applySearch(
@@ -450,7 +457,7 @@ void MusicPage::applySearch(
 	if (!result.error.isEmpty() && (!telegram || _source == Source::Telegram)) {
 		_searchError = result.error;
 	}
-	update();
+	repaintPage();
 }
 
 const Playlist *MusicPage::openedPlaylist() const {
@@ -548,14 +555,14 @@ void MusicPage::scrollTo(double value, bool animated) {
 	_scroll = value;
 	if (animated) {
 		_scrollAnimation.start(
-			[=] { update(); },
+			[=] { repaintPage(); },
 			from,
 			value,
 			kScrollDuration,
 			anim::easeOutCubic);
 	} else {
 		_scrollAnimation.stop();
-		update();
+		repaintPage();
 	}
 }
 
@@ -675,8 +682,29 @@ MusicPage::Hit MusicPage::hitAt(QPointF point) const {
 	return Hit();
 }
 
+void MusicPage::repaintPage() {
+	_frameDirty = true;
+	update();
+}
+
 void MusicPage::paintEvent(QPaintEvent *e) {
+	const auto ratio = style::DevicePixelRatio();
+	if (_frameDirty || _frame.size() != size() * ratio) {
+		_frameDirty = false;
+		if (_frame.size() != size() * ratio) {
+			_frame = QImage(size() * ratio, QImage::Format_ARGB32_Premultiplied);
+			_frame.setDevicePixelRatio(ratio);
+		}
+		_frame.fill(Qt::transparent);
+		auto q = QPainter(&_frame);
+		paintFrame(q);
+	}
 	auto p = QPainter(this);
+	const auto clip = e->rect();
+	p.drawImage(clip, _frame, QRect(clip.topLeft() * ratio, clip.size() * ratio));
+}
+
+void MusicPage::paintFrame(QPainter &p) {
 	p.setRenderHint(QPainter::Antialiasing);
 	p.setRenderHint(QPainter::TextAntialiasing);
 	p.setRenderHint(QPainter::SmoothPixmapTransform);
@@ -1478,6 +1506,7 @@ void MusicPage::paintClose(QPainter &p) {
 
 void MusicPage::resizeEvent(QResizeEvent *e) {
 	updateSearchField();
+	repaintPage();
 }
 
 void MusicPage::wheelEvent(QWheelEvent *e) {
@@ -1493,7 +1522,7 @@ void MusicPage::mouseMoveEvent(QMouseEvent *e) {
 	if (hit.action != _hover.action || hit.index != _hover.index) {
 		_hover = hit;
 		setCursor(hit.action != Action::None ? style::cur_pointer : style::cur_default);
-		update();
+		repaintPage();
 	}
 }
 
@@ -1501,7 +1530,7 @@ void MusicPage::leaveEventHook(QEvent *e) {
 	if (_hover.action != Action::None) {
 		_hover = Hit();
 		setCursor(style::cur_default);
-		update();
+		repaintPage();
 	}
 }
 

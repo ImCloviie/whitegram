@@ -18,11 +18,12 @@
 	url = https://github.com/desktop-app/lib_base.git
 [submodule "Telegram/codegen"]
 	path = Telegram/codegen
-	url = https://github.com/AyuGram/codegen.git
+	url = https://github.com/ImCloviie/whitegram.git
+	branch = whitegram/deps-codegen-7.4.7
 [submodule "Telegram/lib_ui"]
 	path = Telegram/lib_ui
 	url = https://github.com/ImCloviie/whitegram.git
-	branch = codex/deps-lib-ui-20261108
+	branch = whitegram/deps-lib-ui-7.4.7
 [submodule "Telegram/lib_lottie"]
 	path = Telegram/lib_lottie
 	url = https://github.com/desktop-app/lib_lottie.git
@@ -38,7 +39,7 @@
 [submodule "cmake"]
 	path = cmake
 	url = https://github.com/ImCloviie/whitegram.git
-	branch = codex/deps-cmake-20261108
+	branch = whitegram/deps-cmake-7.4.7
 [submodule "Telegram/ThirdParty/expected"]
 	path = Telegram/ThirdParty/expected
 	url = https://github.com/TartanLlama/expected
@@ -123,3 +124,6 @@
 [submodule "Telegram/ThirdParty/widget-sandbox"]
 	path = Telegram/ThirdParty/widget-sandbox
 	url = https://github.com/TelegramMessenger/widget-sandbox.git
+[submodule "Telegram/ThirdParty/nova-safe"]
+	path = Telegram/ThirdParty/nova-safe
+	url = https://github.com/TelegramMessenger/nova-safe.git

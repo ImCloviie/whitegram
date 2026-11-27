@@ -47,7 +47,7 @@ std::unique_ptr<AbstractSocket> AbstractSocket::Create(
 			proxy,
 			protocolForFiles);
 	} else {
-		return std::make_unique<TcpSocket>(thread, proxy, protocolForFiles);
+		return std::make_unique<TcpSocket>(thread, proxy);
 	}
 }
 

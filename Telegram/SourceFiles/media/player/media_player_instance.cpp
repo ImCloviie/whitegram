@@ -7,14 +7,28 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "media/player/media_player_instance.h"
 
-#include "data/data_document.h"
-#include "data/data_session.h"
-#include "data/data_changes.h"
-#include "data/data_streaming.h"
-#include "data/data_file_click_handler.h"
 #include "base/options.h"
-#include "base/random.h"
 #include "base/power_save_blocker.h"
+#include "base/random.h"
+#include "calls/calls_instance.h"
+#include "core/application.h"
+#include "core/core_settings.h"
+#include "core/shortcuts.h"
+#include "data/data_changes.h"
+#include "data/data_document.h"
+#include "data/data_file_click_handler.h"
+#include "data/data_file_origin.h"
+#include "data/data_media_types.h"
+#include "data/data_session.h"
+#include "data/data_streaming.h"
+#include "history/history.h"
+#include "history/history_item.h"
+#include "history/history_item_helpers.h"
+#include "main/main_account.h" // session->account().sessionChanges().
+#include "main/main_domain.h" // Domain::activeSessionValue.
+#include "main/main_session.h"
+#include "main/main_session_settings.h"
+#include "mainwindow.h"
 #include "media/audio/media_audio.h"
 #include "media/audio/media_audio_capture.h"
 #include "media/player/media_player_listen_tracker.h"
@@ -38,6 +52,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_account.h" // session->account().sessionChanges().
 #include "main/main_session_settings.h"
 #include "storage/storage_account.h"
+#include "window/window_controller.h"
 
 // AyuGram includes
 #include "white/features/music/music_service.h"

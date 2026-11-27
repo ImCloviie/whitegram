@@ -47,8 +47,7 @@ void AddDetailsBlocks(
 	not_null<PeerData*> peer,
 	Data::ForumTopic *topic,
 	Data::SavedSublist *sublist,
-	Origin origin,
-	Fn<void(not_null<Ui::RpWidget*>)> detailsSectionCreated = nullptr);
+	Origin origin);
 
 } // namespace Info::Profile
 

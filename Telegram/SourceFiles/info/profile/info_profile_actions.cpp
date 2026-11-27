@@ -1308,7 +1308,6 @@ private:
 	Data::ForumTopic *_topic = nullptr;
 	Data::SavedSublist *_sublist = nullptr;
 	Origin _origin;
-	Fn<void(not_null<Ui::RpWidget*>)> _detailsSectionCreated;
 
 };
 
@@ -1424,18 +1423,6 @@ DetailsFiller::DetailsFiller(
 , _blocks(blocks)
 , _peer(topic->peer())
 , _topic(topic) {
-}
-
-void DetailsFiller::setDetailsSectionCreated(
-		Fn<void(not_null<Ui::RpWidget*>)> callback) {
-	_detailsSectionCreated = std::move(callback);
-}
-
-void DetailsFiller::addSection(Section section) {
-	if (_detailsSectionCreated && section.widget) {
-		_detailsSectionCreated(section.widget.get());
-	}
-	_stack->add(std::move(section));
 }
 
 template <typename T>
@@ -3851,8 +3838,7 @@ void AddDetailsBlocks(
 		not_null<PeerData*> peer,
 		Data::ForumTopic *topic,
 		Data::SavedSublist *sublist,
-		Origin origin,
-		Fn<void(not_null<Ui::RpWidget*>)> detailsSectionCreated) {
+		Origin origin) {
 	if (topic) {
 		DetailsFiller filler(controller, blocks, topic);
 		filler.buildBlocks();

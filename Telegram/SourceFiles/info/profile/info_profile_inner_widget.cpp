@@ -197,22 +197,10 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 
 	auto result = object_ptr<Ui::VerticalLayout>(parent);
 
-	if (!_savedMessages && !(_topic && _topic->creating())) {
-		const auto coverLayout = result->add(
-			object_ptr<Ui::VerticalLayout>(result));
+	if (!_savedMessages) {
 		if (const auto user = _peer->asUser()) {
-			AddUnofficialSecurityRiskWarning(coverLayout, user);
+			AddUnofficialSecurityRiskWarning(result.data(), user);
 		}
-		auto detailsStack = SectionStack(coverLayout);
-		BuildProfileDetailsSections(
-			detailsStack,
-			_controller,
-			_peer,
-			_topic,
-			_sublist,
-			origin);
-		detailsStack.finalize();
-		_fullProfileCoverHeight = coverLayout->heightValue();
 	}
 
 	const auto skip = st::infoProfileSkip;
@@ -234,6 +222,10 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 			_topic,
 			_sublist,
 			origin);
+		// The full profile background covers the details, up to this mark.
+		const auto detailsEnd = result->add(object_ptr<Ui::RpWidget>(result));
+		_fullProfileCoverHeight = detailsEnd->geometryValue(
+		) | rpl::map([](QRect geometry) { return geometry.y(); });
 	}
 
 	const auto thirdColumn = (_controller->wrap() == Wrap::Side);

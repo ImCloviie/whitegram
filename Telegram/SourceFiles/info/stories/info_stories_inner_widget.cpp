@@ -347,6 +347,10 @@ void InnerWidget::createProfileTop() {
 		nullptr,
 		nullptr,
 		{ v::null });
+	// The full profile background covers the details, up to this mark.
+	const auto detailsEnd = _top->add(object_ptr<Ui::RpWidget>(_top));
+	_fullProfileCoverHeight = detailsEnd->geometryValue(
+	) | rpl::map([](QRect geometry) { return geometry.y(); });
 
 	blocks.addSeparator();
 	// Layout insertion shows even wrappers whose initial toggle is off.

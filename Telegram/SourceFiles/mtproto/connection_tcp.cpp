@@ -545,7 +545,7 @@ void TcpConnection::connectToServer(
 			thread(),
 			secret,
 			networkProxy,
-			protocolForFiles,
+			false,
 			protocolDcId);
 	_protocolDcId = protocolDcId;
 

@@ -688,7 +688,7 @@ void CryptoProvider::requestFiatHistory(
 				points.reserve(state->values.size());
 				for (const auto &[day, val] : state->values) {
 					points.push_back(ChartPoint{
-						.timestamp = QDateTime(day).toMSecsSinceEpoch(),
+						.timestamp = day.startOfDay().toMSecsSinceEpoch(),
 						.price = val,
 					});
 				}

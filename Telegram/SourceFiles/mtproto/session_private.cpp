@@ -265,8 +265,7 @@ void SessionPrivate::appendTestConnection(
 			ip,
 			port,
 			protocolSecret,
-			protocolDcId,
-			protocolForFiles);
+			protocolDcId);
 	});
 }
 

@@ -59,6 +59,7 @@ if not exist "%TGWS%" (
   exit /b 1
 )
 set "ExtraPaths=-path %TGWS% -path %TGWSLIC%"
+if exist "modules\x64\TelegramWidgetHelper.exe" set "ExtraPaths=-path modules\x64\TelegramWidgetHelper.exe !ExtraPaths!"
 if exist "%D3D%" (
   set "ExtraPaths=-path %D3D% !ExtraPaths!"
 ) else (

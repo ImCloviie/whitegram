@@ -6,6 +6,9 @@
 // Copyright @Radolyn, 2026
 #include "white/data/white_database.h"
 
+// sqlite_orm converts strings with <codecvt>, deprecated since C++17.
+#pragma warning(disable: 4996)
+
 #include "white/data/entities.h"
 #include "white/libs/sqlite/sqlite_orm.h"
 #include "base/unixtime.h"

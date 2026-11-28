@@ -54,7 +54,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // AyuGram includes
 #include "white/white_settings.h"
 
-#include <ada.h>
 
 namespace {
 

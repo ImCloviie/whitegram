@@ -36,7 +36,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <string>
 
-#include <ada.h>
 
 // AyuGram includes
 #include "white/white_settings.h"

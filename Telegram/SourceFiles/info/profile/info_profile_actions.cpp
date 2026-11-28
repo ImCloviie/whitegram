@@ -3313,7 +3313,7 @@ void ActionsFiller::addFastButtonsMode(not_null<UserData*> user) {
 		_wrap,
 		rpl::single(u"Fast buttons mode"_q),
 		WhiteFeatures::CustomProfileBackground::AdaptiveStyle(
-			_wrap.data(),
+			_wrap,
 			st::infoSharedMediaButton)));
 	object_ptr<Info::Profile::FloatingIcon>(
 		button,

@@ -2459,6 +2459,7 @@ const auto kWhitegramAppearanceMeta = BuildHelper({
 		names.push_back(name("Падение", "Drop"));
 		names.push_back(name("Пружина", "Pop"));
 		names.push_back(name("Свечение", "Glow"));
+		names.push_back(name("Расшифровка", "Decrypt"));
 		return {
 			.widget = object_ptr<TypingAnimationPicker>(
 				ctx.container,

@@ -267,8 +267,21 @@ void TypingAnimationPicker::paintPreview(
 			p.scale(frame.scale, frame.scale);
 		}
 		p.translate(-center);
+		const auto shown = frame.scramble
+			? QString(AyuUiSettings::TypingScrambleChar(i * 31, progress))
+			: ch;
+		const auto shownX = x + (w - metrics.horizontalAdvance(shown)) / 2.;
+		if (frame.split > 0.) {
+			const auto dx = frame.split * lineHeight;
+			p.setOpacity(opacity * 0.6);
+			p.setPen(QColor(0, 229, 255));
+			p.drawText(QPointF(shownX - dx, baseline), shown);
+			p.setPen(QColor(255, 0, 170));
+			p.drawText(QPointF(shownX + dx, baseline), shown);
+			p.setOpacity(opacity);
+		}
 		p.setPen(anim::color(text, accent, frame.accent));
-		p.drawText(QPointF(x, baseline), ch);
+		p.drawText(QPointF(shownX, baseline), shown);
 		p.restore();
 	}
 

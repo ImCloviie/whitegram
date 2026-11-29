@@ -6,6 +6,8 @@
 // Copyright @Radolyn, 2026
 #pragma once
 
+#include <QtCore/QChar>
+
 namespace AyuUiSettings {
 
 inline constexpr int kMaxAvatarCorners = 23;
@@ -31,8 +33,9 @@ enum class TypingAnimation {
 	Drop = 3,
 	Pop = 4,
 	Glow = 5,
+	Decrypt = 6,
 };
-inline constexpr int kTypingAnimationMax = 5;
+inline constexpr int kTypingAnimationMax = 6;
 
 void setTypingAnimation(TypingAnimation val);
 TypingAnimation getTypingAnimation();
@@ -42,7 +45,12 @@ struct TypingAnimationFrame {
 	double offsetY = 0.; // In line heights, positive is down.
 	double scale = 1.;
 	double accent = 0.; // 1. is the accent color, 0. is the text color.
+	bool scramble = false; // Draw a random glyph instead of the real one.
+	double split = 0.; // Color fringe offset, in line heights.
 };
+
+// Stable "random" glyph for a scrambled character at a moment in time.
+[[nodiscard]] QChar TypingScrambleChar(int seed, double progress);
 
 [[nodiscard]] int TypingAnimationDuration(TypingAnimation mode);
 [[nodiscard]] TypingAnimationFrame ComputeTypingAnimationFrame(

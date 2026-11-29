@@ -8,6 +8,8 @@
 
 #include <utility>
 
+#include <QtCore/QString>
+
 namespace AyuUiSettings {
 
 QString monoFont;
@@ -82,11 +84,12 @@ namespace {
 
 int TypingAnimationDuration(TypingAnimation mode) {
 	switch (mode) {
-	case TypingAnimation::Fade: return 200;
+	case TypingAnimation::Fade: return 320;
 	case TypingAnimation::Rise: return 280;
 	case TypingAnimation::Drop: return 280;
 	case TypingAnimation::Pop: return 320;
 	case TypingAnimation::Glow: return 520;
+	case TypingAnimation::Decrypt: return 520;
 	case TypingAnimation::Off: break;
 	}
 	return 0;
@@ -100,7 +103,7 @@ TypingAnimationFrame ComputeTypingAnimationFrame(
 	auto result = TypingAnimationFrame();
 	switch (mode) {
 	case TypingAnimation::Fade:
-		result.opacity = eased;
+		result.opacity = t * (2. - t);
 		break;
 	case TypingAnimation::Rise:
 		result.opacity = std::min(1., t * 1.6);
@@ -119,10 +122,29 @@ TypingAnimationFrame ComputeTypingAnimationFrame(
 		result.scale = 1. + 0.12 * (1. - EaseOutCubic(std::min(1., t * 1.5)));
 		result.accent = 1. - eased;
 		break;
+	case TypingAnimation::Decrypt: {
+		constexpr auto kReveal = 0.6;
+		const auto after = std::max(t - kReveal, 0.) / (1. - kReveal);
+		result.opacity = std::min(1., t * 6.);
+		result.scramble = (t < kReveal);
+		result.accent = result.scramble ? 0.85 : 0.85 * (1. - EaseOutCubic(after));
+		result.split = result.scramble ? 0.07 : 0.07 * (1. - EaseOutCubic(after));
+	} break;
 	case TypingAnimation::Off:
 		break;
 	}
 	return result;
+}
+
+QChar TypingScrambleChar(int seed, double progress) {
+	static const auto kGlyphs = QString("#$%&*+<=>?@[]^_{}~/|01AEKMRXZ");
+	constexpr auto kSteps = 14; // How many glyphs flicker by during the scramble.
+	auto h = std::uint32_t(seed) * 2654435761U
+		^ std::uint32_t(std::clamp(progress, 0., 1.) * kSteps) * 40503U;
+	h ^= h >> 13;
+	h *= 0x5bd1e995U;
+	h ^= h >> 15;
+	return kGlyphs[int(h % std::uint32_t(kGlyphs.size()))];
 }
 
 }

@@ -2462,8 +2462,10 @@ void InputField::paintTypingAnimations(QPaintEvent *e) {
 			QPointF origin,
 			QRectF rect,
 			QColor color,
-			const AyuUiSettings::TypingAnimationFrame &frame) {
-		if (frame.opacity <= 0.) {
+			const AyuUiSettings::TypingAnimationFrame &frame,
+			int seed,
+			double progress) {
+		if (frame.opacity <= 0. || runs.isEmpty()) {
 			return;
 		}
 		if (!p) {
@@ -2480,10 +2482,44 @@ void InputField::paintTypingAnimations(QPaintEvent *e) {
 			p->scale(frame.scale, frame.scale);
 		}
 		p->translate(-center);
+		auto scrambled = QList<QGlyphRun>();
+		if (frame.scramble) {
+			auto run = runs.front();
+			const auto raw = run.rawFont();
+			const auto glyphs = raw.glyphIndexesForString(QString(
+				AyuUiSettings::TypingScrambleChar(seed, progress)));
+			if (!glyphs.isEmpty()
+				&& glyphs.front()
+				&& !run.positions().isEmpty()) {
+				const auto advance = raw.advancesForGlyphIndexes(glyphs);
+				const auto width = advance.isEmpty() ? 0. : advance.front().x();
+				run.setGlyphIndexes({ glyphs.front() });
+				run.setPositions({ QPointF(
+					rect.x() - origin.x() + (rect.width() - width) / 2.,
+					run.positions().front().y()) });
+				scrambled.push_back(run);
+			}
+		}
+		const auto &shown = scrambled.isEmpty() ? runs : scrambled;
+		if (frame.split > 0.) {
+			// Glitchy color fringe: cyan and magenta copies around the glyph.
+			const auto dx = frame.split * rect.height();
+			const auto opacity = p->opacity();
+			p->setOpacity(opacity * 0.6);
+			p->setPen(QColor(0, 229, 255));
+			for (const auto &run : shown) {
+				p->drawGlyphRun(origin + QPointF(-dx, 0.), run);
+			}
+			p->setPen(QColor(255, 0, 170));
+			for (const auto &run : shown) {
+				p->drawGlyphRun(origin + QPointF(dx, 0.), run);
+			}
+			p->setOpacity(opacity);
+		}
 		p->setPen((frame.accent > 0.)
 			? anim::color(color, st::windowActiveTextFg->c, frame.accent)
 			: color);
-		for (const auto &run : runs) {
+		for (const auto &run : shown) {
 			p->drawGlyphRun(origin, run);
 		}
 		p->restore();
@@ -2534,14 +2570,16 @@ void InputField::paintTypingAnimations(QPaintEvent *e) {
 			? format.foreground().color()
 			: _st.textFg->c;
 
+		const auto progress = float64(now - entry.started - entry.delay)
+			/ duration;
 		draw(
 			runs,
 			origin,
 			rect,
 			color,
-			AyuUiSettings::ComputeTypingAnimationFrame(
-				mode,
-				float64(now - entry.started - entry.delay) / duration));
+			AyuUiSettings::ComputeTypingAnimationFrame(mode, progress),
+			entry.position * 31 + int(entry.started % 997),
+			progress);
 	}
 	for (const auto &ghost : _typingGhosts) {
 		const auto rect = ghost.rect.translated(shift);
@@ -2558,7 +2596,9 @@ void InputField::paintTypingAnimations(QPaintEvent *e) {
 			ghost.origin + shift,
 			rect,
 			ghost.color,
-			AyuUiSettings::ComputeTypingAnimationFrame(mode, progress));
+			AyuUiSettings::ComputeTypingAnimationFrame(mode, progress),
+			int(ghost.rect.x()) * 31 + int(ghost.started % 997),
+			progress);
 	}
 }
 

@@ -3555,12 +3555,12 @@ void ActionsFiller::addJoinChannelAction(
 }
 
 void ActionsFiller::fillUserActions(not_null<UserData*> user) {
-	addGhostProfileAction(user);
 	if (user->isBot()) {
 		addAffiliateProgram(user);
 		addBalanceActions(user);
 	}
 	startBlock();
+	addGhostProfileAction(user);
 	if (user->isBot()) {
 		addInviteToGroupAction(user);
 	}

@@ -2431,6 +2431,9 @@ void InputField::paintEventInner(QPaintEvent *e) {
 	applyPaletteColors(true);
 	_customEmojiRepaintScheduled = false;
 	paintQuotes(e);
+	if (base::take(_typingSelectionsDirty)) {
+		typingAnimationsApply();
+	}
 	_inner->QTextEdit::paintEvent(e);
 	paintTypingAnimations(e);
 #ifndef QT_SPELLCHECK_UNDERLINE_FROM_CHROME
@@ -2717,6 +2720,13 @@ void InputField::typingAnimationsPaste(int from, int till) {
 }
 
 void InputField::typingAnimationsRefresh() {
+	// WHY: Qt 6 moves text cursors only after contentsChange is emitted,
+	// so selections built inside it end up one character off.
+	_typingSelectionsDirty = true;
+	_inner->viewport()->update();
+}
+
+void InputField::typingAnimationsApply() {
 	const auto document = _inner->document();
 	const auto last = std::max(document->characterCount() - 1, 0);
 	auto selections = QList<QTextEdit::ExtraSelection>();

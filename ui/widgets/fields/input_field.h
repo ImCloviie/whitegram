@@ -522,6 +522,7 @@ private:
 	void typingAnimationsPaste(int from, int till);
 	void typingAnimationsStart();
 	void typingAnimationsRefresh();
+	void typingAnimationsApply();
 	bool typingAnimationsStep(crl::time now);
 	struct TypingGhost;
 	[[nodiscard]] std::vector<TypingGhost> typingAnimationsCapture(
@@ -758,6 +759,7 @@ private:
 	std::vector<TypingGhost> _typingGhosts;
 	Animations::Basic _typingAnimation;
 	bool _typingInput = false;
+	bool _typingSelectionsDirty = false;
 	MimeDataHook _mimeDataHook;
 	rpl::event_stream<bool> _menuShownChanges;
 	base::unique_qptr<PopupMenu> _contextMenu;

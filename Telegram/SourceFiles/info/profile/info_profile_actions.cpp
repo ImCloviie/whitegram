@@ -2170,19 +2170,6 @@ BlockPart DetailsFiller::makeInfo() {
 			});
 		}
 	}
-	if (const auto user = _peer->asUser()) {
-		// It is a part of this block, so that the block background is
-		// painted under it too.
-		AddMainButton(
-			result,
-			tr::lng_info_add_as_contact(),
-			CanAddContactValue(user),
-			[=, controller = _controller->parentController()] {
-				controller->uiShow()->show(
-					Box(EditContactBox, controller, user));
-			},
-			&tracker);
-	}
 	raw->toggleOn(tracker.atLeastOneShownValue());
 	raw->finishAnimating();
 

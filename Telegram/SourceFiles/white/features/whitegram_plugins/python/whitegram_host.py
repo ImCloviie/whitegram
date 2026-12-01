@@ -38,8 +38,29 @@ _plugin_stack = []
 def log(message):
     try:
         _whitegram.log(str(message))
-    except Exception:
+    except BaseException:
         pass
+
+
+class _LogStream:
+    def __init__(self):
+        self._buffer = ""
+
+    def write(self, text):
+        self._buffer += str(text)
+        *lines, self._buffer = self._buffer.split("\n")
+        for line in lines:
+            if line.strip():
+                log(line)
+        return len(text)
+
+    def flush(self):
+        pass
+
+
+# A GUI client has no console: route print() and tracebacks to log.txt.
+if sys.stderr is None:
+    sys.stdout = sys.stderr = _LogStream()
 
 
 def toast(text):
@@ -96,19 +117,29 @@ def edit_message(dialog_id, msg_id, text, entities=None):
 def peer_info(dialog_id=None):
     try:
         return json.loads(_whitegram.peer_info(int(dialog_id or 0)))
-    except Exception:
+    except BaseException:
         return {}
 
 
 def get_history(dialog_id=None, limit=50):
     try:
         return json.loads(_whitegram.get_history(int(dialog_id or 0), int(limit)))
-    except Exception:
+    except BaseException:
         return []
 
 
 def run_on_main(fn, delay_ms=0):
-    _whitegram.run_on_main(fn, int(delay_ms or 0))
+    plugin_id = current_plugin_id()
+
+    # Errors are logged here: PyErr_Print in C++ would exit on SystemExit.
+    def run():
+        try:
+            with _plugin_context(plugin_id):
+                fn()
+        except BaseException:
+            log(f"[{plugin_id}] run_on_main callback failed:\n"
+                f"{traceback.format_exc(limit=4)}")
+    _whitegram.run_on_main(run, int(delay_ms or 0))
 
 
 def show_alert(title, message, buttons=("OK",), on_click=None):
@@ -205,7 +236,7 @@ class Record:
         if error == "UNKNOWN_SOURCE":
             pass
         elif error:
-            error = error.splitlines()[0]
+            error = error.strip().splitlines()[-1]
         return {
             "id": self.id,
             "name": self.meta.get("name", self.id),
@@ -238,7 +269,7 @@ def _load_state():
     try:
         with open(_state_path(), encoding="utf-8") as f:
             return json.load(f)
-    except Exception:
+    except BaseException:
         return {}
 
 
@@ -247,7 +278,7 @@ def _save_state(state):
         os.makedirs(SETTINGS_DIR, exist_ok=True)
         with open(_state_path(), "w", encoding="utf-8") as f:
             json.dump(state, f)
-    except Exception as e:
+    except BaseException as e:
         log(f"state save failed: {e}")
 
 
@@ -301,7 +332,7 @@ def _trusted_hashes():
         try:
             with open(_trusted_path(), encoding="utf-8") as f:
                 _trusted_cache = set(json.load(f))
-        except Exception:
+        except BaseException:
             _trusted_cache = set()
     return _trusted_cache
 
@@ -315,14 +346,14 @@ def _add_trusted(digest):
         os.makedirs(SETTINGS_DIR, exist_ok=True)
         with open(_trusted_path(), "w", encoding="utf-8") as f:
             json.dump(sorted(hashes), f)
-    except Exception as e:
+    except BaseException as e:
         log(f"trusted save failed: {e}")
 
 
 def is_trusted_file(path):
     try:
         return file_sha256(path) in _trusted_hashes()
-    except Exception:
+    except BaseException:
         return False
 
 
@@ -364,7 +395,7 @@ def _activate(record):
         with _plugin_context(record.id):
             record.instance.on_plugin_load()
         log(f"plugin {record.id} loaded")
-    except Exception:
+    except BaseException:
         record.error = traceback.format_exc(limit=6)
         record.instance = None
         remove_all_for_plugin(record.id)
@@ -377,7 +408,7 @@ def _deactivate(record):
             with _plugin_context(record.id):
                 record.instance._wg_cleanup()
                 record.instance.on_plugin_unload()
-        except Exception:
+        except BaseException:
             log(f"plugin {record.id} unload failed:\n"
                 f"{traceback.format_exc(limit=4)}")
     remove_all_for_plugin(record.id)
@@ -395,7 +426,7 @@ def load_all():
         try:
             import metadata_parser
             meta = metadata_parser.read_metadata(path)
-        except Exception as e:
+        except BaseException as e:
             log(f"bad plugin file {name}: {e}")
             continue
         record = Record(path, meta)
@@ -437,7 +468,7 @@ def _send_hook(args):
                         result = handler(context)
                     if isinstance(result, str) and result:
                         send_message(result, peer, reply_to)
-                except Exception:
+                except BaseException:
                     log(f"[{plugin_id}] command '{parts[0]}' failed:\n"
                         f"{traceback.format_exc(limit=4)}")
                 return {"strategy": "cancel"}
@@ -445,6 +476,7 @@ def _send_hook(args):
     # Message hooks of the plugins that implemented them.
     params = base.SendMessageParams(
         dialog_id=peer, text=text, reply_to=reply_to)
+    modified = False
     for record in list(_records.values()):
         instance = record.instance
         if instance is None or not instance._wg_has_send_hook():
@@ -452,7 +484,7 @@ def _send_hook(args):
         try:
             with _plugin_context(record.id):
                 result = instance.on_send_message_hook(params)
-        except Exception:
+        except BaseException:
             log(f"[{record.id}] send hook failed:\n"
                 f"{traceback.format_exc(limit=4)}")
             continue
@@ -463,13 +495,15 @@ def _send_hook(args):
             params = result.params
         if strategy == base.HookStrategy.CANCEL:
             return {"strategy": "cancel"}
-        if strategy == base.HookStrategy.MODIFY:
-            entities = getattr(params, "entities", None) or []
-            wire = [e for e in (_entity_to_wire(e) for e in entities) if e]
-            return {"strategy": "modify",
-                    "text": params.text,
-                    "entities": wire}
+        # Later plugins see the modified text instead of losing their turn.
+        modified = modified or (strategy == base.HookStrategy.MODIFY)
 
+    if modified:
+        entities = getattr(params, "entities", None) or []
+        wire = [e for e in (_entity_to_wire(e) for e in entities) if e]
+        return {"strategy": "modify",
+                "text": str(params.text),
+                "entities": wire}
     return {"strategy": "default"}
 
 
@@ -483,7 +517,7 @@ def _draft_transform(args):
         try:
             with _plugin_context(record.id):
                 result = instance.on_draft_transform(text)
-        except Exception:
+        except BaseException:
             log(f"[{record.id}] draft transform failed:\n"
                 f"{traceback.format_exc(limit=4)}")
             continue
@@ -500,7 +534,7 @@ def _settings_items(plugin_id):
     try:
         with _plugin_context(plugin_id):
             items = record.instance.create_settings() or []
-    except Exception:
+    except BaseException:
         log(f"[{plugin_id}] create_settings failed:\n"
             f"{traceback.format_exc(limit=4)}")
         return []
@@ -544,7 +578,7 @@ def _setting_by_index(plugin_id, index):
     try:
         with _plugin_context(plugin_id):
             items = record.instance.create_settings() or []
-    except Exception:
+    except BaseException:
         return None
     if index < 0 or index >= len(items):
         return None
@@ -567,7 +601,7 @@ def _setting_changed(args):
             try:
                 with _plugin_context(plugin_id):
                     callback(value)
-            except Exception:
+            except BaseException:
                 log(f"[{plugin_id}] switch on_change failed:\n"
                     f"{traceback.format_exc(limit=4)}")
     return True
@@ -584,7 +618,7 @@ def _setting_click(args):
     try:
         with _plugin_context(plugin_id):
             callback()
-    except Exception:
+    except BaseException:
         log(f"[{plugin_id}] button on_click failed:\n"
             f"{traceback.format_exc(limit=4)}")
     return True
@@ -629,7 +663,7 @@ def _menu_click(args):
     try:
         with _plugin_context(plugin_id):
             record.instance._wg_dispatch_menu_click(args.get("id"), context)
-    except Exception:
+    except BaseException:
         log(f"[{plugin_id}] menu click failed:\n"
             f"{traceback.format_exc(limit=4)}")
     return True
@@ -648,7 +682,7 @@ def _event(args):
             try:
                 with _plugin_context(record.id):
                     instance.on_update_hook(name, update)
-            except Exception:
+            except BaseException:
                 log(f"[{record.id}] update hook failed:\n"
                     f"{traceback.format_exc(limit=4)}")
         return True
@@ -663,7 +697,7 @@ def _event(args):
             try:
                 with _plugin_context(record.id):
                     instance.on_app_event(event)
-            except Exception:
+            except BaseException:
                 log(f"[{record.id}] app event failed:\n"
                     f"{traceback.format_exc(limit=4)}")
         return True
@@ -692,7 +726,7 @@ def _alert_click(args):
         return False
     try:
         callback(which)
-    except Exception:
+    except BaseException:
         log(f"alert callback failed:\n{traceback.format_exc(limit=4)}")
     return True
 
@@ -728,8 +762,15 @@ def _delete(args):
     _deactivate(record)
     try:
         os.remove(record.path)
-    except Exception:
+    except BaseException:
         pass
+    import plugin_settings
+    plugin_settings.invalidate(record.id)
+    with contextlib.suppress(OSError):
+        os.remove(os.path.join(SETTINGS_DIR, record.id + ".json"))
+    state = _load_state()
+    if state.pop(record.id, None) is not None:
+        _save_state(state)
     return True
 
 
@@ -853,7 +894,7 @@ def dispatch(method, payload):
         with _lock:
             result = _METHODS[method](args)
         return json.dumps({"ok": True, "result": result}, ensure_ascii=False)
-    except Exception:
+    except BaseException:
         error = traceback.format_exc(limit=6)
         log(f"dispatch {method} failed:\n{error}")
         return json.dumps({"ok": False, "error": error}, ensure_ascii=False)

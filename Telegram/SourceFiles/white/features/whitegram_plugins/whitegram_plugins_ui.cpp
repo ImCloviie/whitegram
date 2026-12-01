@@ -76,10 +76,8 @@ namespace {
 			u"unknown source"_q);
 	}
 	if (!error.isEmpty()) {
-		const auto lines = error.trimmed().split(u'\n');
-		return Lang2(u"ошибка"_q, u"error"_q)
-			+ u": "_q
-			+ lines.back();
+		// The error text itself is shown in a separate card row.
+		return Lang2(u"ошибка"_q, u"error"_q);
 	}
 	if (!info.value(u"loaded"_q).toBool()) {
 		return Lang2(u"выключен"_q, u"disabled"_q);

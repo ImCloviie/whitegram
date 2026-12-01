@@ -1,0 +1,50 @@
+# Whitegram test plugin: checks the engine end to end.
+#
+# /pytest       - slash command, shows a toast and writes to the log.
+# !ping         - outgoing: the send hook cancels it and answers with a toast;
+#                 incoming: the update hook answers with a toast.
+# /pycrash      - raises inside a command; the client must keep running.
+
+__id__ = "test_python_plugin"
+__name__ = "Тестовый Python плагин"
+__version__ = "1.1.0"
+__author__ = "Whitegram"
+__description__ = "Проверка движка: команда /pytest, хук отправки на !ping, тост и лог."
+__permissions__ = ["ui", "messages.read"]
+
+from whitegram import BasePlugin, HookResult, HookStrategy, Switch
+
+
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.register_command("pytest", self.handle_pytest)
+        self.register_command("pycrash", self.handle_crash)
+        self.logger.info("test plugin loaded")
+
+    def handle_pytest(self, ctx):
+        self.toast("🚀 Python плагин работает! Команда /pytest вызвана.")
+        self.logger.info(f"/pytest in dialog {ctx.dialog_id}")
+
+    def handle_crash(self, ctx):
+        raise RuntimeError("test plugin error on purpose")
+
+    def on_send_message_hook(self, params):
+        if params.text.strip() != "!ping":
+            return None
+        self.toast("🏓 Pong! (хук отправки)")
+        self.logger.info("send hook cancelled !ping")
+        return HookResult(strategy=HookStrategy.CANCEL)
+
+    def on_update_hook(self, name, update):
+        self.handle_msg(update if name == "updateNewMessage" else {})
+
+    def handle_msg(self, msg):
+        if not msg.get("out") and msg.get("text") == "!ping" \
+                and self.get_setting("pong_incoming", True):
+            self.toast("🏓 Pong! (входящее сообщение)")
+
+    def create_settings(self):
+        return [
+            Switch("Отвечать тостом на входящий !ping",
+                   key="pong_incoming", default=True),
+        ]

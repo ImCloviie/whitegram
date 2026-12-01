@@ -145,6 +145,58 @@ assert all(r["safe_mode"] for r in res["result"])
 res = json.loads(host.dispatch("safe_mode", json.dumps({"enabled": False})))
 assert res["ok"]
 
+
+def call(method, **args):
+    out = json.loads(host.dispatch(method, json.dumps(args)))
+    assert out["ok"], out
+    return out["result"]
+
+
+# The repository test plugin: command, send hook, toast, settings.
+test_plugin = os.path.normpath(os.path.join(
+    examples, "..", "test_python_plugin", "test_python_plugin.plugin"))
+info = call("install", path=test_plugin, trust=True)
+assert info["loaded"] and not info["error"], info
+native_calls.clear()
+assert call("send_hook", peer=42, text="/pytest", reply_to=0)["strategy"] == "cancel"
+assert any(c[0] == "toast" for c in native_calls), native_calls
+assert call("send_hook", peer=42, text="!ping", reply_to=0)["strategy"] == "cancel"
+assert call("send_hook", peer=42, text="/pycrash", reply_to=0)["strategy"] == "cancel"
+assert call("settings", id="test_python_plugin")[0]["value"] is True
+
+# MODIFY no longer stops the chain: autocaps and testbench both apply.
+call("set_enabled", id="autocaps", enabled=True)
+res = call("send_hook", peer=42, text=":hi", reply_to=0)
+assert res == {"strategy": "modify", "text": "!HI!", "entities": []}, res
+
+# A plugin calling sys.exit() must not take the client down.
+bad = os.path.join(root, "exiter.plugin")
+with open(bad, "w", encoding="utf-8") as f:
+    f.write(
+        '__id__ = "exiter"\n'
+        "import sys\n"
+        "from whitegram import BasePlugin\n"
+        "class P(BasePlugin):\n"
+        "    def on_send_message_hook(self, params):\n"
+        "        sys.exit(3)\n"
+        "    def on_plugin_load(self):\n"
+        "        self.run_later(lambda: sys.exit(4))\n")
+info = call("install", path=bad, trust=True)
+assert info["loaded"], info
+callback = next(c for c in native_calls if c[0] == "run_on_main")[1]
+callback()  # Must log the SystemExit instead of raising it.
+assert call("send_hook", peer=42, text="Hello", reply_to=0)["strategy"] == "default"
+with open(bad, "w", encoding="utf-8") as f:
+    f.write('__id__ = "exiter"\nraise SystemExit(5)\n')
+info = call("install", path=bad, trust=True)
+assert not info["loaded"] and info["error"] == "SystemExit: 5", info
+
+# Delete removes the plugin settings as promised by the UI.
+call("setting_changed", id="test_python_plugin", index=0, value=False)
+assert os.path.exists(os.path.join(settings, "test_python_plugin.json"))
+assert call("delete", id="test_python_plugin")
+assert not os.path.exists(os.path.join(settings, "test_python_plugin.json"))
+
 print()
 print("HOST LOG:")
 for line in native_log:

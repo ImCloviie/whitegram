@@ -81,6 +81,7 @@ constexpr auto kHangTimeout = crl::time(10000);
 std::atomic<crl::time> CallStarted = 0;
 std::atomic<bool> HangReported = false;
 std::atomic<bool> WatchdogRunning = false;
+std::atomic<unsigned long> MainThreadIdent = 0;
 
 State &Instance() {
 	static auto result = State();
@@ -190,9 +191,41 @@ void StartWatchdog() {
 				if (marker.open(QIODevice::WriteOnly)) {
 					marker.write("1");
 				}
+				// A looping plugin drops the GIL, so raise in it to unfreeze UI.
+				const auto gil = PyGILState_Ensure();
+				// PyExc_* are data imports, /DELAYLOAD can't bind them.
+				const auto builtins = PyImport_ImportModule("builtins");
+				const auto timeout = builtins
+					? PyObject_GetAttrString(builtins, "TimeoutError")
+					: nullptr;
+				if (timeout && CallStarted.load() == started) {
+					PyThreadState_SetAsyncExc(MainThreadIdent.load(), timeout);
+				}
+				Py_XDECREF(timeout);
+				Py_XDECREF(builtins);
+				PyErr_Clear();
+				PyGILState_Release(gil);
 			}
 		}
 	}).detach();
+}
+
+// Marks the outermost Python call for the watchdog.
+[[nodiscard]] bool BeginCall() {
+	if (CallStarted.load() != 0) {
+		return false;
+	}
+	CallStarted = crl::now();
+	return true;
+}
+
+void EndCall(const QString &what) {
+	CallStarted = 0;
+	if (HangReported.exchange(false)) {
+		QFile::remove(HangMarkerPath());
+		LOG(("WhitegramPlugins Error: %1 blocked the interface").arg(what));
+		EnterAutoSafeMode(true);
+	}
 }
 
 // Entities.
@@ -479,13 +512,19 @@ PyObject *NativeRunOnMain(PyObject *self, PyObject *args) {
 	}
 	Py_INCREF(callable);
 	const auto run = [=] {
-		auto gil = Gil();
-		const auto result = PyObject_CallNoArgs(callable);
-		if (!result) {
-			PyErr_Print();
+		const auto outer = BeginCall();
+		{
+			auto gil = Gil();
+			const auto result = PyObject_CallNoArgs(callable);
+			if (!result) {
+				PyErr_Print();
+			}
+			Py_XDECREF(result);
+			Py_DECREF(callable);
 		}
-		Py_XDECREF(result);
-		Py_DECREF(callable);
+		if (outer) {
+			EndCall(u"run_on_main"_q);
+		}
 	};
 	if (delay > 0) {
 		crl::on_main([=] { base::call_delayed(delay, run); });
@@ -646,6 +685,7 @@ PyObject *InitNativeModule() {
 		runtime + u"whitegram"_q,
 		runtime,
 		runtime + zipName,
+		runtime + u"DLLs"_q,
 		runtime + u"Lib"_q,
 		runtime + u"site-packages"_q,
 	};
@@ -769,17 +809,24 @@ void Start() {
 	base::call_delayed(30000, [] {
 		QFile::remove(StartMarkerPath());
 	});
-	Call(u"init"_q, QJsonObject{
+	MainThreadIdent = PyThread_get_thread_ident();
+	StartWatchdog();
+	const auto loaded = Call(u"init"_q, QJsonObject{
 		{ u"plugins"_q, PluginsDir() },
 		{ u"settings"_q, SettingsDir() },
 		{ u"safe_mode"_q, SafeMode() },
 		{ u"unknown_sources"_q, AllowUnknownSources() },
-	});
+	}).toArray();
+	// Without running plugins a crash is not theirs, keep safe mode off.
+	if (std::none_of(loaded.begin(), loaded.end(), [](const auto &v) {
+		return v.toObject().value(u"loaded"_q).toBool();
+	})) {
+		QFile::remove(StartMarkerPath());
+	}
 	Call(u"event"_q, QJsonObject{
 		{ u"type"_q, u"app"_q },
 		{ u"name"_q, u"app_start"_q },
 	});
-	StartWatchdog();
 	state.listChanges.fire({});
 }
 
@@ -805,10 +852,7 @@ QJsonValue Call(const QString &method, const QJsonObject &args) {
 	}
 	const auto payload = QJsonDocument(args).toJson(QJsonDocument::Compact);
 	auto response = QString();
-	const auto outer = (CallStarted.load() == 0);
-	if (outer) {
-		CallStarted = crl::now();
-	}
+	const auto outer = BeginCall();
 	{
 		auto gil = Gil();
 		const auto result = PyObject_CallFunction(
@@ -824,12 +868,7 @@ QJsonValue Call(const QString &method, const QJsonObject &args) {
 		}
 	}
 	if (outer) {
-		CallStarted = 0;
-		if (HangReported.exchange(false)) {
-			QFile::remove(HangMarkerPath());
-			LOG(("WhitegramPlugins Error: %1 blocked the interface").arg(method));
-			EnterAutoSafeMode(true);
-		}
+		EndCall(method);
 	}
 	if (response.isEmpty()) {
 		return QJsonValue();

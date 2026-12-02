@@ -90,6 +90,10 @@ int TypingAnimationDuration(TypingAnimation mode) {
 	case TypingAnimation::Pop: return 320;
 	case TypingAnimation::Glow: return 520;
 	case TypingAnimation::Decrypt: return 520;
+	case TypingAnimation::DecryptFix: return 400;
+	case TypingAnimation::Flash: return 450;
+	case TypingAnimation::Strike: return 380;
+	case TypingAnimation::Erase: return 140;
 	case TypingAnimation::Off: break;
 	}
 	return 0;
@@ -122,7 +126,20 @@ TypingAnimationFrame ComputeTypingAnimationFrame(
 		result.scale = 1. + 0.12 * (1. - EaseOutCubic(std::min(1., t * 1.5)));
 		result.accent = 1. - eased;
 		break;
-	case TypingAnimation::Decrypt: {
+	case TypingAnimation::Flash:
+		result.highlight = 1. - eased;
+		result.accent = 0.6 * (1. - eased);
+		break;
+	case TypingAnimation::Strike:
+		// Played backwards as a ghost: crossed out first, then dissolves.
+		result.strike = std::min(1., (1. - t) * 3.);
+		result.opacity = std::min(1., t * 1.5);
+		break;
+	case TypingAnimation::Erase:
+		result.opacity = t;
+		break;
+	case TypingAnimation::Decrypt:
+	case TypingAnimation::DecryptFix: {
 		constexpr auto kReveal = 0.6;
 		const auto after = std::max(t - kReveal, 0.) / (1. - kReveal);
 		result.opacity = std::min(1., t * 6.);
@@ -131,6 +148,45 @@ TypingAnimationFrame ComputeTypingAnimationFrame(
 		result.split = result.scramble ? 0.07 : 0.07 * (1. - EaseOutCubic(after));
 	} break;
 	case TypingAnimation::Off:
+		break;
+	}
+	return result;
+}
+
+CorrectionTiming ComputeCorrectionTiming(
+		CorrectionAnimation mode,
+		int ghostCount) {
+	auto result = CorrectionTiming();
+	switch (mode) {
+	case CorrectionAnimation::Decrypt:
+		result.chars = TypingAnimation::DecryptFix;
+		result.charStep = 15;
+		break;
+	case CorrectionAnimation::Flip:
+		result.chars = TypingAnimation::Rise;
+		result.charStep = 20;
+		result.charDelay = 80;
+		result.ghosts = TypingAnimation::Drop;
+		result.ghostStep = 20;
+		break;
+	case CorrectionAnimation::Flash:
+		result.chars = TypingAnimation::Flash;
+		break;
+	case CorrectionAnimation::Retype:
+		// Whole sequence fits ~450 ms however many letters change.
+		result.ghosts = TypingAnimation::Erase;
+		result.ghostStep = std::min(40, 120 / std::max(ghostCount, 1));
+		result.ghostsFromEnd = true;
+		result.chars = TypingAnimation::Pop;
+		result.charStep = 40;
+		result.charDelay = result.ghostStep * ghostCount + 60;
+		break;
+	case CorrectionAnimation::Strike:
+		result.ghosts = TypingAnimation::Strike;
+		result.chars = TypingAnimation::Fade;
+		result.charDelay = 120;
+		break;
+	case CorrectionAnimation::Off:
 		break;
 	}
 	return result;

@@ -313,6 +313,20 @@ public:
 		int till,
 		const QString &with,
 		const QString &customEmojiData);
+	// Whitegram: replaces a typo in [from, till) as one undo step.
+	bool commitAutocorrection(
+		int from,
+		int till,
+		const QString &with,
+		int animation,
+		bool animateWholeWord);
+	[[nodiscard]] rpl::producer<QString> typedText() const {
+		return _typedText.events();
+	}
+	// Original words brought back by Backspace right after a fix.
+	[[nodiscard]] rpl::producer<QString> autocorrectReverted() const {
+		return _autocorrectReverted.events();
+	}
 	void commitMarkdownLinkEdit(
 		EditLinkSelection selection,
 		const TextWithTags &textWithTags,
@@ -528,6 +542,16 @@ private:
 	[[nodiscard]] std::vector<TypingGhost> typingAnimationsCapture(
 		bool backward,
 		bool word);
+	[[nodiscard]] std::vector<TypingGhost> typingAnimationsCaptureRange(
+		int from,
+		int till);
+	[[nodiscard]] QString replaceWordAnimated(
+		int from,
+		int till,
+		const QString &with,
+		int animation,
+		bool animateWholeWord);
+	bool revertAutocorrection();
 	void typingAnimationsCommit(std::vector<TypingGhost> &&ghosts);
 
 	void mousePressEventInner(QMouseEvent *e);
@@ -746,6 +770,7 @@ private:
 		int length = 0;
 		crl::time started = 0;
 		crl::time delay = 0;
+		int mode = -1; // TypingAnimation override, -1 uses the global one.
 	};
 	std::vector<TypingChar> _typingChars;
 	struct TypingGhost {
@@ -755,7 +780,20 @@ private:
 		QColor color;
 		crl::time started = 0;
 		crl::time delay = 0;
+		int mode = -1;
 	};
+	rpl::event_stream<QString> _typedText;
+	struct LastAutocorrection {
+		int from = 0;
+		QString original;
+		QString with;
+		int cursor = 0;
+		int revision = 0;
+		int animation = 0;
+		bool animateWholeWord = false;
+	};
+	std::optional<LastAutocorrection> _lastAutocorrection;
+	rpl::event_stream<QString> _autocorrectReverted;
 	std::vector<TypingGhost> _typingGhosts;
 	Animations::Basic _typingAnimation;
 	bool _typingInput = false;

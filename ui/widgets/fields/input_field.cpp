@@ -2445,11 +2445,10 @@ void InputField::paintTypingAnimations(QPaintEvent *e) {
 	if (_typingChars.empty() && _typingGhosts.empty()) {
 		return;
 	}
-	const auto mode = AyuUiSettings::getTypingAnimation();
-	const auto duration = AyuUiSettings::TypingAnimationDuration(mode);
-	if (!duration) {
-		return;
-	}
+	const auto global = AyuUiSettings::getTypingAnimation();
+	const auto modeFor = [&](int mode) {
+		return (mode >= 0) ? AyuUiSettings::TypingAnimation(mode) : global;
+	};
 	const auto now = crl::now();
 	const auto document = _inner->document();
 	const auto shift = QPointF(
@@ -2476,6 +2475,11 @@ void InputField::paintTypingAnimations(QPaintEvent *e) {
 		}
 		p->save();
 		p->setOpacity(frame.opacity);
+		if (frame.highlight > 0.) {
+			auto bg = st::windowActiveTextFg->c;
+			bg.setAlphaF(0.25 * frame.highlight);
+			p->fillRect(rect, bg);
+		}
 		const auto center = rect.center();
 		p->translate(center + QPointF(0., frame.offsetY * rect.height()));
 		if (frame.scale != 1.) {
@@ -2522,9 +2526,23 @@ void InputField::paintTypingAnimations(QPaintEvent *e) {
 		for (const auto &run : shown) {
 			p->drawGlyphRun(origin, run);
 		}
+		if (frame.strike > 0.) {
+			auto pen = QPen(color);
+			pen.setWidthF(std::max(1., rect.height() / 14.));
+			p->setPen(pen);
+			const auto y = rect.center().y();
+			p->drawLine(
+				QPointF(rect.x(), y),
+				QPointF(rect.x() + rect.width() * frame.strike, y));
+		}
 		p->restore();
 	};
 	for (const auto &entry : _typingChars) {
+		const auto mode = modeFor(entry.mode);
+		const auto duration = AyuUiSettings::TypingAnimationDuration(mode);
+		if (!duration) {
+			continue;
+		}
 		const auto block = document->findBlock(entry.position);
 		if (!block.isValid()) {
 			continue;
@@ -2582,6 +2600,11 @@ void InputField::paintTypingAnimations(QPaintEvent *e) {
 			progress);
 	}
 	for (const auto &ghost : _typingGhosts) {
+		const auto mode = modeFor(ghost.mode);
+		const auto duration = AyuUiSettings::TypingAnimationDuration(mode);
+		if (!duration) {
+			continue;
+		}
 		const auto rect = ghost.rect.translated(shift);
 		const auto extend = rect.height();
 		if (!rect.adjusted(-extend, -extend, extend, extend).intersects(clip)) {
@@ -2790,19 +2813,23 @@ void InputField::typingAnimationsApply() {
 }
 
 bool InputField::typingAnimationsStep(crl::time now) {
-	const auto duration = AyuUiSettings::TypingAnimationDuration(
-		AyuUiSettings::getTypingAnimation());
+	const auto global = AyuUiSettings::getTypingAnimation();
+	const auto duration = [&](int mode) {
+		return AyuUiSettings::TypingAnimationDuration((mode >= 0)
+			? AyuUiSettings::TypingAnimation(mode)
+			: global);
+	};
 	const auto was = _typingChars.size();
 	_typingChars.erase(ranges::remove_if(_typingChars, [&](
 			const TypingChar &entry) {
-		return (entry.started + entry.delay + duration <= now);
+		return (entry.started + entry.delay + duration(entry.mode) <= now);
 	}), end(_typingChars));
 	if (_typingChars.size() != was) {
 		typingAnimationsRefresh();
 	}
 	_typingGhosts.erase(ranges::remove_if(_typingGhosts, [&](
 			const TypingGhost &ghost) {
-		return (ghost.started + ghost.delay + duration <= now);
+		return (ghost.started + ghost.delay + duration(ghost.mode) <= now);
 	}), end(_typingGhosts));
 	_inner->viewport()->update();
 	return !_typingChars.empty() || !_typingGhosts.empty();
@@ -2810,7 +2837,6 @@ bool InputField::typingAnimationsStep(crl::time now) {
 
 auto InputField::typingAnimationsCapture(bool backward, bool word)
 -> std::vector<TypingGhost> {
-	auto result = std::vector<TypingGhost>();
 	auto cursor = textCursor();
 	if (!cursor.hasSelection()) {
 		cursor.movePosition(
@@ -2823,8 +2849,14 @@ auto InputField::typingAnimationsCapture(bool backward, bool word)
 					: QTextCursor::NextCharacter)),
 			QTextCursor::KeepAnchor);
 	}
-	const auto from = cursor.selectionStart();
-	const auto till = cursor.selectionEnd();
+	return typingAnimationsCaptureRange(
+		cursor.selectionStart(),
+		cursor.selectionEnd());
+}
+
+auto InputField::typingAnimationsCaptureRange(int from, int till)
+-> std::vector<TypingGhost> {
+	auto result = std::vector<TypingGhost>();
 	if (from >= till) {
 		return result;
 	}
@@ -2911,6 +2943,175 @@ auto InputField::typingAnimationsCapture(bool backward, bool word)
 		}
 	}
 	return result;
+}
+
+bool InputField::commitAutocorrection(
+		int from,
+		int till,
+		const QString &with,
+		int animation,
+		bool animateWholeWord) {
+	const auto original = replaceWordAnimated(
+		from,
+		till,
+		with,
+		animation,
+		animateWholeWord);
+	if (original.isEmpty()) {
+		return false;
+	}
+	_lastAutocorrection = LastAutocorrection{
+		.from = from,
+		.original = original,
+		.with = with,
+		.cursor = textCursor().position(),
+		.revision = _inner->document()->revision(),
+		.animation = animation,
+		.animateWholeWord = animateWholeWord,
+	};
+	return true;
+}
+
+bool InputField::revertAutocorrection() {
+	const auto last = base::take(_lastAutocorrection);
+	const auto cursor = textCursor();
+	if (!last
+		|| cursor.hasSelection()
+		|| cursor.position() != last->cursor
+		|| _inner->document()->revision() != last->revision) {
+		return false;
+	}
+	const auto reverted = replaceWordAnimated(
+		last->from,
+		last->from + int(last->with.size()),
+		last->original,
+		last->animation,
+		last->animateWholeWord);
+	if (reverted.isEmpty()) {
+		return false;
+	}
+	_autocorrectReverted.fire_copy(last->original);
+	return true;
+}
+
+QString InputField::replaceWordAnimated(
+		int from,
+		int till,
+		const QString &with,
+		int animation,
+		bool animateWholeWord) {
+	using Mode = AyuUiSettings::TypingAnimation;
+	using Correction = AyuUiSettings::CorrectionAnimation;
+	const auto document = _inner->document();
+	if (from < 0
+		|| till <= from
+		|| till >= document->characterCount()
+		|| with.isEmpty()) {
+		return QString();
+	}
+	auto original = QString();
+	auto check = QTextCursor(document);
+	for (auto i = from; i != till; ++i) {
+		const auto ch = document->characterAt(i);
+		if (ch == QChar::ObjectReplacementCharacter) {
+			return QString();
+		}
+		original.append(ch);
+		check.setPosition(i + 1);
+		const auto tags = check.charFormat().property(kTagProperty).toString();
+		for (const auto &tag : TextUtilities::SplitTags(tags)) {
+			if (!tag.isEmpty()
+				&& tag != kTagBold
+				&& tag != kTagItalic
+				&& tag != kTagUnderline
+				&& tag != kTagStrikeOut
+				&& tag != kTagSpoiler
+				&& tag != kTagBlockquote
+				&& tag != kTagBlockquoteCollapsed) {
+				return QString();
+			}
+		}
+	}
+	// Only the differing middle is replaced, so formatting around it stays.
+	auto prefix = 0;
+	while (prefix < original.size()
+		&& prefix < with.size()
+		&& original[prefix] == with[prefix]) {
+		++prefix;
+	}
+	auto suffix = 0;
+	while (suffix < original.size() - prefix
+		&& suffix < with.size() - prefix
+		&& (original[original.size() - 1 - suffix]
+			== with[with.size() - 1 - suffix])) {
+		++suffix;
+	}
+	if (prefix == original.size() && prefix == with.size()) {
+		return QString();
+	}
+	const auto replaceFrom = from + prefix;
+	const auto replaceTill = till - suffix;
+	const auto middle = with.mid(prefix, with.size() - prefix - suffix);
+	const auto mode = Correction(animation);
+	const auto oldFrom = animateWholeWord ? from : replaceFrom;
+	const auto oldTill = animateWholeWord ? till : replaceTill;
+	const auto ghostsShown = AyuUiSettings::ComputeCorrectionTiming(
+		mode,
+		0).ghosts != Mode::Off;
+	auto ghosts = ghostsShown
+		? typingAnimationsCaptureRange(oldFrom, oldTill)
+		: std::vector<TypingGhost>();
+
+	const auto wasTypingInput = std::exchange(_typingInput, false);
+	auto cursor = QTextCursor(document);
+	cursor.setPosition(replaceFrom);
+	cursor.setPosition(replaceTill, QTextCursor::KeepAnchor);
+	const auto format = cursor.charFormat();
+	cursor.beginEditBlock();
+	if (middle.isEmpty()) {
+		cursor.removeSelectedText();
+	} else {
+		cursor.insertText(middle, format);
+	}
+	cursor.endEditBlock();
+	_typingInput = wasTypingInput;
+
+	if (mode == Correction::Off) {
+		return original;
+	}
+	const auto newFrom = animateWholeWord ? from : replaceFrom;
+	const auto newTill = animateWholeWord
+		? (from + int(with.size()))
+		: (replaceFrom + int(middle.size()));
+	const auto now = crl::now();
+	const auto ghostCount = int(ghosts.size());
+	const auto timing = AyuUiSettings::ComputeCorrectionTiming(
+		mode,
+		ghostCount);
+	for (auto i = 0; i != ghostCount; ++i) {
+		auto &ghost = ghosts[i];
+		ghost.started = now;
+		ghost.mode = int(timing.ghosts);
+		ghost.delay = crl::time(timing.ghostStep)
+			* (timing.ghostsFromEnd ? (ghostCount - 1 - i) : i);
+		_typingGhosts.push_back(std::move(ghost));
+	}
+	for (auto i = newFrom, index = 0; i < newTill; ++index) {
+		const auto ch = document->characterAt(i);
+		const auto length = (ch.isHighSurrogate() && i + 1 < newTill) ? 2 : 1;
+		if (!ch.isSpace()) {
+			_typingChars.push_back({
+				.position = i,
+				.length = length,
+				.started = now,
+				.delay = crl::time(timing.charDelay + index * timing.charStep),
+				.mode = int(timing.chars),
+			});
+		}
+		i += length;
+	}
+	typingAnimationsStart();
+	return original;
 }
 
 void InputField::typingAnimationsCommit(std::vector<TypingGhost> &&ghosts) {
@@ -5174,6 +5375,11 @@ void InputField::keyPressEventInner(QKeyEvent *e) {
 		tc.removeSelectedText();
 	} else if (backspace
 		&& e->modifiers() == 0
+		&& revertAutocorrection()) {
+		removedGhosts.clear();
+		e->accept();
+	} else if (backspace
+		&& e->modifiers() == 0
 		&& revertFormatReplace()) {
 		e->accept();
 	} else if (backspace && jumpOutOfBlockByBackspace()) {
@@ -5320,6 +5526,9 @@ void InputField::keyPressEventInner(QKeyEvent *e) {
 				processInstantReplaces(text);
 			}
 			processSystemTextReplaces(text);
+			if (!text.isEmpty() && (!ctrl || alt)) {
+				_typedText.fire_copy(text);
+			}
 		}
 	}
 }
@@ -5603,6 +5812,9 @@ void InputField::inputMethodEventInner(QInputMethodEvent *e) {
 			processInstantReplaces(text);
 		}
 		processSystemTextReplaces(text);
+		if (!text.isEmpty() && weak) {
+			_typedText.fire_copy(text);
+		}
 	}
 }
 

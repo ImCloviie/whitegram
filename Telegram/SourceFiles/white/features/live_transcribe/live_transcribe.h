@@ -31,6 +31,9 @@ enum class ModelState {
 [[nodiscard]] rpl::producer<int> DownloadPercentValue();
 void RefreshModelState();
 void DownloadModel();
+// What the bubble says while the feature is on but the model is not there; empty otherwise.
+[[nodiscard]] QString ModelHint();
+[[nodiscard]] rpl::producer<QString> ModelHintValue();
 
 // Main thread. Start does nothing when the feature is off or the model is missing.
 void Start();

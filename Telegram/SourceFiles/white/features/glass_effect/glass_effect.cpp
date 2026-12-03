@@ -120,6 +120,17 @@ struct Entry {
 	return base;
 }
 
+[[nodiscard]] bool IsWindows11() {
+	static const auto result
+		= (QOperatingSystemVersion::current().microVersion() >= 22000);
+	return result;
+}
+
+// Density of the color film over the blur, from the strength slider.
+[[nodiscard]] int FilmAlpha(int strength) {
+	return std::clamp(0x10 + strength * 0xD6 / 100, 0x10, 0xE6);
+}
+
 void SetBlurBehind(
 		not_null<QWidget*> window,
 		bool enabled,
@@ -145,12 +156,7 @@ void SetBlurBehind(
 	if (!Dlls::SetWindowCompositionAttribute) {
 		return;
 	}
-	// Acrylic stutters while dragging on Windows 10, plain blur does not.
-	static const auto kAcrylicSupported
-		= (QOperatingSystemVersion::current().microVersion() >= 22000);
-	// WHY: plain blur on Windows 11 lags behind a dragged window and may not
-	// render, so it stays acrylic there; DWM has no radius, 0% turns it off.
-	// Windows transparency effects off: DWM paints blur solid, so skip it.
+	// Off at 0% and when Windows transparency is off: DWM paints it solid.
 	const auto system = QSettings(
 		u"HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion"
 		"\\Themes\\Personalize"_q,
@@ -159,9 +165,9 @@ void SetBlurBehind(
 		|| system.value(u"EnableTransparency"_q, 1).toInt() == 0) {
 		enabled = false;
 	}
-	// Plain blur is the user's choice there: lighter and without the noise.
-	const auto acrylic = kAcrylicSupported && !plain;
-	const auto alpha = std::clamp(0x10 + strength * 0xD6 / 100, 0x10, 0xE6);
+	// Acrylic stutters on Windows 10; plain blur on 11 is the user's choice.
+	const auto acrylic = IsWindows11() && !plain;
+	const auto alpha = FilmAlpha(strength);
 	const auto gradient = DWORD((alpha << 24)
 		| (tint.blue() << 16)
 		| (tint.green() << 8)
@@ -188,7 +194,8 @@ void SetBlurBehind(
 	auto policy = AccentPolicy();
 	if (enabled) {
 		policy.state = acrylic ? AccentAcrylicBlurBehind : AccentBlurBehind;
-		policy.flags = 2;
+		// WHY: Windows 11 paints plain blur black with the color flag set.
+		policy.flags = (acrylic || !IsWindows11()) ? 2 : 0;
 		policy.gradientColor = gradient;
 	}
 	auto data = Dlls::WINDOWCOMPOSITIONATTRIBDATA{
@@ -312,7 +319,7 @@ protected:
 				auto p = QPainter(window);
 				p.fillRect(
 					static_cast<QPaintEvent*>(event)->rect(),
-					QColor(0, 0, 0, 1));
+					windowFilm());
 			} else if (const auto layer = dynamic_cast<Ui::LayerWidget*>(
 					static_cast<QWidget*>(object))) {
 				// Every layer (box, profile, side menu) gets the same glass.
@@ -395,6 +402,21 @@ private:
 			tint,
 			settings.glassBlurStrength(),
 			settings.glassPlainBlur());
+	}
+
+	[[nodiscard]] QColor windowFilm() const {
+		const auto &settings = WhiteSettings::getInstance();
+		const auto strength = settings.glassBlurStrength();
+		if (!IsWindows11()
+			|| !settings.glassBlur()
+			|| !settings.glassPlainBlur()
+			|| strength <= 0) {
+			return QColor(0, 0, 0, 1);
+		}
+		// Plain blur there takes no color from DWM: the film is painted here.
+		auto result = _base.empty() ? st::windowBg->c : _base.front();
+		result.setAlpha(FilmAlpha(strength));
+		return result;
 	}
 
 	void updateWindows() {

@@ -17,6 +17,7 @@ namespace WhiteFeatures::LiveTranscribe {
 namespace {
 
 constexpr auto kMaxLines = 4;
+constexpr auto kCardMaxLines = 6;
 constexpr auto kLetterStagger = crl::time(14);
 constexpr auto kMaxStagger = crl::time(420);
 constexpr auto kTelegramDuration = crl::time(700);
@@ -119,10 +120,19 @@ void Bubble::clear() {
 void Bubble::relayout() {
 	const auto padding = st::normalFont->height / 2;
 	const auto margin = padding;
-	const auto width = _anchor.width()
+	// The column above the send button stays free for lock, pause and view-once.
+	const auto available = _anchor.width()
 		- 2 * margin
 		- st::historySendSize.width();
-	if (_text.isEmpty() || width <= 4 * padding) {
+	const auto shape = WhiteSettings::getInstance().liveTranscribeShape();
+	const auto card = (shape != 0);
+	auto width = card
+		? std::min(available, st::normalFont->height * 13)
+		: available;
+	const auto maxLines = std::min(
+		card ? kCardMaxLines : kMaxLines,
+		int((_anchor.y() - 2 * margin - 2 * padding) / st::normalFont->height));
+	if (_text.isEmpty() || width <= 4 * padding || maxLines < 1) {
 		hide();
 		return;
 	}
@@ -145,11 +155,21 @@ void Bubble::relayout() {
 	}
 	_layout.endLayout();
 	const auto lines = _layout.lineCount();
-	const auto visible = std::min(lines, kMaxLines);
+	const auto visible = std::min(lines, maxLines);
 	_scroll = (lines - visible) * _lineHeight;
 	const auto height = 2 * padding + visible * _lineHeight;
+	if (card) {
+		// The card is as wide as its longest line.
+		auto natural = 0.;
+		for (auto i = 0; i != lines; ++i) {
+			natural = std::max(natural, _layout.lineAt(i).naturalTextWidth());
+		}
+		width = std::min(width, int(std::ceil(natural)) + 2 * padding);
+	}
 	setGeometry(
-		_anchor.x() + margin,
+		(shape == 1)
+			? (_anchor.x() + margin + available - width)
+			: (_anchor.x() + margin),
 		_anchor.y() - margin - height,
 		width,
 		height);

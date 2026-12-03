@@ -898,6 +898,7 @@ void WhiteSettings::validate() {
 	validateRange(_typingAnimation, 0, AyuUiSettings::kTypingAnimationMax, defaults._typingAnimation);
 	validateRange(_autocorrectAnimation, 0, AyuUiSettings::kCorrectionAnimationMax, defaults._autocorrectAnimation);
 	validateRange(_liveTranscribeAnimation, 0, AyuUiSettings::kTypingAnimationMax, defaults._liveTranscribeAnimation);
+	validateRange(_liveTranscribeShape, 0, 2, defaults._liveTranscribeShape);
 	validateRange(_cryptoFiatCurrency, 0, 2, defaults._cryptoFiatCurrency);
 	validateRange(_cryptoChartDays, 1, 90, defaults._cryptoChartDays);
 
@@ -1475,6 +1476,12 @@ void WhiteSettings::setLiveTranscribeAnimation(int val) {
 	save();
 }
 
+void WhiteSettings::setLiveTranscribeShape(int val) {
+	if (_liveTranscribeShape.current() == val) return;
+	_liveTranscribeShape = val;
+	save();
+}
+
 void WhiteSettings::setDetectCodeLanguage(bool val) {
 	if (_detectCodeLanguage.current() == val) return;
 	_detectCodeLanguage = val;
@@ -2004,6 +2011,7 @@ void to_json(nlohmann::json &j, const WhiteSettings &s) {
 		{"liveTranscribeEnabled", s._liveTranscribeEnabled.current()},
 		{"liveTranscribeLanguage", s._liveTranscribeLanguage.current()},
 		{"liveTranscribeAnimation", s._liveTranscribeAnimation.current()},
+		{"liveTranscribeShape", s._liveTranscribeShape.current()},
 		{"autocorrectAnimation", s._autocorrectAnimation.current()},
 		{"autocorrectAnimateWholeWord", s._autocorrectAnimateWholeWord.current()},
 		{"autocorrectExceptions", s._autocorrectExceptions.current()},
@@ -2264,6 +2272,11 @@ void from_json(const nlohmann::json &j, WhiteSettings &s) {
 	s._liveTranscribeEnabled = j.value("liveTranscribeEnabled", defaults._liveTranscribeEnabled.current());
 	s._liveTranscribeLanguage = j.value("liveTranscribeLanguage", defaults._liveTranscribeLanguage.current());
 	s._liveTranscribeAnimation = j.value("liveTranscribeAnimation", defaults._liveTranscribeAnimation.current());
+	// WHY: 3.5.7 saved the old off default; no shape key means that config, so turn it on once.
+	if (!j.contains("liveTranscribeShape")) {
+		s._liveTranscribeEnabled = true;
+	}
+	s._liveTranscribeShape = j.value("liveTranscribeShape", defaults._liveTranscribeShape.current());
 	s._autocorrectAnimation = j.value("autocorrectAnimation", defaults._autocorrectAnimation.current());
 	s._autocorrectAnimateWholeWord = j.value("autocorrectAnimateWholeWord", defaults._autocorrectAnimateWholeWord.current());
 	s._autocorrectExceptions = j.value("autocorrectExceptions", std::vector<QString>{});

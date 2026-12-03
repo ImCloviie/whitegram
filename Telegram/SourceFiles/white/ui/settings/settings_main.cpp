@@ -2534,9 +2534,11 @@ void BuildLiveTranscribe(SectionBuilder &builder) {
 			QString::fromUtf8("диктовка"),
 		},
 	});
+	Live::RefreshModelState();
 	if (toggle) {
+		// On by default: only the user's own switch starts the download here.
 		settings->liveTranscribeEnabledValue(
-		) | rpl::on_next([=](bool) {
+		) | rpl::skip(1) | rpl::on_next([=](bool) {
 			ensureModel();
 		}, toggle->lifetime());
 	}
@@ -2621,6 +2623,45 @@ void BuildLiveTranscribe(SectionBuilder &builder) {
 				return missing;
 			}),
 			.onClick = [] { Live::DownloadModel(); },
+		});
+		const auto shapes = [] {
+			const auto &lang = Lang::GetInstance();
+			const auto ru = lang.id().startsWith(u"ru"_q)
+				|| lang.baseId().startsWith(u"ru"_q);
+			return ru
+				? std::vector<QString>{
+					QString::fromUtf8("Полоса"),
+					QString::fromUtf8("Карточка справа"),
+					QString::fromUtf8("Карточка слева"),
+				}
+				: std::vector<QString>{
+					u"Strip"_q,
+					u"Card on the right"_q,
+					u"Card on the left"_q,
+				};
+		};
+		builder.addButton({
+			.id = u"whitegram/liveTranscribeShape"_q,
+			.title = TrFix("Вид плашки с текстом", "Text bubble shape"),
+			.st = &st::settingsButtonNoIcon,
+			.label = settings->liveTranscribeShapeValue(
+			) | rpl::map([=](int shape) -> QString {
+				return shapes()[shape];
+			}),
+			.onClick = [=] {
+				controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+					SingleChoiceBox(box, {
+						.title = TrFix(
+							"Вид плашки с текстом",
+							"Text bubble shape"),
+						.options = shapes(),
+						.initialSelection = settings->liveTranscribeShape(),
+						.callback = [=](int index) {
+							settings->setLiveTranscribeShape(index);
+						},
+					});
+				}));
+			},
 		});
 		builder.addSkip();
 

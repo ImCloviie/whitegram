@@ -962,6 +962,7 @@ public:
 	[[nodiscard]] bool liveTranscribeEnabled() const { return _liveTranscribeEnabled.current(); }
 	[[nodiscard]] QString liveTranscribeLanguage() const { return _liveTranscribeLanguage.current(); }
 	[[nodiscard]] int liveTranscribeAnimation() const { return _liveTranscribeAnimation.current(); }
+	[[nodiscard]] int liveTranscribeShape() const { return _liveTranscribeShape.current(); }
 	[[nodiscard]] int autocorrectAnimation() const { return _autocorrectAnimation.current(); }
 	[[nodiscard]] bool autocorrectAnimateWholeWord() const { return _autocorrectAnimateWholeWord.current(); }
 	[[nodiscard]] const std::vector<QString> &autocorrectExceptions() const { return _autocorrectExceptions.current(); }
@@ -1114,6 +1115,7 @@ public:
 	void setLiveTranscribeEnabled(bool val);
 	void setLiveTranscribeLanguage(const QString &val);
 	void setLiveTranscribeAnimation(int val);
+	void setLiveTranscribeShape(int val);
 	void setAutocorrectAnimation(int val);
 	void setAutocorrectAnimateWholeWord(bool val);
 	void setAutocorrectExceptions(std::vector<QString> val);
@@ -1412,6 +1414,7 @@ public:
 	[[nodiscard]] rpl::producer<bool> autoPunctuationValue() const { return _autoPunctuation.value(); }
 	[[nodiscard]] rpl::producer<bool> liveTranscribeEnabledValue() const { return _liveTranscribeEnabled.value(); }
 	[[nodiscard]] rpl::producer<QString> liveTranscribeLanguageValue() const { return _liveTranscribeLanguage.value(); }
+	[[nodiscard]] rpl::producer<int> liveTranscribeShapeValue() const { return _liveTranscribeShape.value(); }
 	[[nodiscard]] rpl::producer<bool> unlimitedPinsValue() const { return _unlimitedPins.value(); }
 	[[nodiscard]] rpl::producer<bool> singleCornerRadiusValue() const { return _singleCornerRadius.value(); }
 	[[nodiscard]] rpl::producer<bool> singleCornerRadiusChanges() const { return _singleCornerRadius.changes(); }
@@ -1868,10 +1871,12 @@ private:
   rpl::variable<bool> _autocorrectEnabled = false;
   rpl::variable<bool> _formatPastedCode = true;
   rpl::variable<bool> _detectCodeLanguage = true;
-  rpl::variable<bool> _liveTranscribeEnabled = false;
+  rpl::variable<bool> _liveTranscribeEnabled = true;
   rpl::variable<QString> _liveTranscribeLanguage = QString("ru");
   // 0 is the Telegram-like accent fade, 1..kTypingAnimationMax are AyuUiSettings::TypingAnimation.
   rpl::variable<int> _liveTranscribeAnimation = 0;
+  // 0 strip, 1 card on the right, 2 card on the left
+  rpl::variable<int> _liveTranscribeShape = 0;
   rpl::variable<int> _autocorrectAnimation = 1;
   rpl::variable<bool> _autocorrectAnimateWholeWord = false;
   rpl::variable<std::vector<QString>> _autocorrectExceptions;

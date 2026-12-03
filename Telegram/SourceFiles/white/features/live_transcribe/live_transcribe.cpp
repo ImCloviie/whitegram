@@ -1,6 +1,7 @@
 // This file is part of Whitegram for Desktop.
 #include "white/features/live_transcribe/live_transcribe.h"
 
+#include "lang/lang_instance.h"
 #include "logs.h"
 #include "settings.h"
 #include "white/white_settings.h"
@@ -292,6 +293,43 @@ void DownloadModel() {
 			return;
 		}
 		DownloadFile(language.pack + u".tzf"_q, true, finish);
+	});
+}
+
+QString ModelHint() {
+	if (!Available() || !WhiteSettings::getInstance().liveTranscribeEnabled()) {
+		return QString();
+	}
+	const auto &lang = Lang::GetInstance();
+	const auto ru = lang.id().startsWith(u"ru"_q)
+		|| lang.baseId().startsWith(u"ru"_q);
+	const auto tr = [&](const char *russian, const char *english) {
+		return QString::fromUtf8(ru ? russian : english);
+	};
+	switch (State().current()) {
+	case ModelState::Ready: return QString();
+	case ModelState::Downloading:
+		return tr("Модель речи скачивается: %1%", "Speech model: %1%").arg(
+			Percent().current());
+	case ModelState::Failed:
+		return tr(
+			"Не удалось скачать модель речи. Нажмите для повтора",
+			"Speech model download failed. Click to retry");
+	case ModelState::Missing: break;
+	}
+	return tr(
+		"Нажмите, чтобы скачать модель речи (около 35 МБ) "
+		"и видеть текст при записи",
+		"Click to download the speech model (about 35 MB) "
+		"and see the text while recording");
+}
+
+rpl::producer<QString> ModelHintValue() {
+	return rpl::combine(
+		State().value(),
+		Percent().value()
+	) | rpl::map([] {
+		return ModelHint();
 	});
 }
 

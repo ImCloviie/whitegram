@@ -207,6 +207,7 @@ private:
 	rpl::event_stream<QString> _liveTextRequests;
 	base::unique_qptr<WhiteFeatures::LiveTranscribe::Bubble> _liveText;
 	QString _liveTextToField;
+	bool _liveHint = false;
 	bool _liveTranscribing = false;
 	rpl::event_stream<> _listenChanges;
 	rpl::event_stream<Error> _errors;

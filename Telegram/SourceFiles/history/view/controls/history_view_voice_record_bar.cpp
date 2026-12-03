@@ -2528,8 +2528,26 @@ void VoiceRecordBar::init() {
 	}) | rpl::on_next([=](const LiveTranscribe::Text &text) {
 		_liveText->setText(text);
 	}, lifetime());
+	// No model yet: the bubble offers to download it, and the words start once it is there.
+	LiveTranscribe::ModelHintValue(
+	) | rpl::filter([=] {
+		return _liveHint;
+	}) | rpl::on_next([=](const QString &hint) {
+		if (!hint.isEmpty()) {
+			_liveText->setText({ hint, QString() });
+			return;
+		}
+		_liveHint = false;
+		_liveText->clear();
+		_liveTranscribing = true;
+		LiveTranscribe::Start();
+	}, lifetime());
 	_liveText->clicks(
 	) | rpl::on_next([=] {
+		if (_liveHint) {
+			LiveTranscribe::DownloadModel();
+			return;
+		}
 		_liveTextToField = _liveText->text();
 		stop(false);
 	}, lifetime());
@@ -2951,8 +2969,15 @@ void VoiceRecordBar::startRecording() {
 				? _videoRecorder->audioChunkProcessor()
 				: nullptr);
 			_liveText->clear();
-			_liveTranscribing = true;
-			WhiteFeatures::LiveTranscribe::Start();
+			WhiteFeatures::LiveTranscribe::RefreshModelState();
+			const auto hint = WhiteFeatures::LiveTranscribe::ModelHint();
+			_liveHint = !hint.isEmpty();
+			if (_liveHint) {
+				_liveText->setText({ hint, QString() });
+			} else {
+				_liveTranscribing = true;
+				WhiteFeatures::LiveTranscribe::Start();
+			}
 		}
 		instance()->updated(
 		) | rpl::on_next_error([=](const Update &update) {
@@ -3144,6 +3169,7 @@ void VoiceRecordBar::finish() {
 	if (base::take(_liveTranscribing)) {
 		WhiteFeatures::LiveTranscribe::Stop();
 	}
+	_liveHint = false;
 	_liveText->clear();
 	_lockShowing = false;
 	_inField = false;

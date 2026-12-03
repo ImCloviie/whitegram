@@ -35,6 +35,30 @@ inline constexpr auto kSdkVersion = "1.0.0";
 // Python version detected at build time, e.g. "3.14".
 [[nodiscard]] QString PythonVersion();
 
+// The runtime archive from the backend, for clients installed by an update.
+enum class RuntimeDownloadStatus {
+	Idle,
+	Downloading,
+	Installing,
+	Failed,
+};
+
+struct RuntimeDownloadState {
+	RuntimeDownloadStatus status = RuntimeDownloadStatus::Idle;
+	int percent = 0;
+
+	friend inline bool operator==(
+		const RuntimeDownloadState &,
+		const RuntimeDownloadState &) = default;
+};
+
+// No runtime is found and this client has an archive to download.
+[[nodiscard]] bool RuntimeDownloadable();
+[[nodiscard]] int64 RuntimeDownloadSize();
+[[nodiscard]] rpl::producer<RuntimeDownloadState> RuntimeDownloadValue();
+void StartRuntimeDownload();
+void CancelRuntimeDownload();
+
 void Start();
 void Shutdown();
 

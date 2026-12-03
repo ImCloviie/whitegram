@@ -9,6 +9,7 @@
 #include "white/ui/settings/white_builder.h"
 #include "white/ui/settings/settings_main.h"
 #include "white/ui/boxes/plugin_info_box.h"
+#include "base/algorithm.h"
 #include "base/call_delayed.h"
 #include "core/application.h"
 #include "core/file_utilities.h"
@@ -372,8 +373,46 @@ struct PluginListState {
 	rpl::variable<QString> emptyTitle;
 	rpl::variable<QString> emptyText;
 	rpl::variable<QString> emptyAction;
+	RuntimeDownloadState runtime;
 	Ui::SlideWrap<Ui::VerticalLayout> *empty = nullptr;
 };
+
+[[nodiscard]] QString RuntimeDownloadText(RuntimeDownloadState state) {
+	switch (state.status) {
+	case RuntimeDownloadStatus::Downloading:
+		return Lang2(
+			u"Скачивание Python: %1% — отменить"_q,
+			u"Downloading Python: %1% — cancel"_q).arg(state.percent);
+	case RuntimeDownloadStatus::Installing:
+		return Lang2(u"Установка Python…"_q, u"Installing Python…"_q);
+	case RuntimeDownloadStatus::Failed:
+		return Lang2(
+			u"Не удалось скачать Python. Повторить"_q,
+			u"Python download failed. Retry"_q);
+	case RuntimeDownloadStatus::Idle:
+		break;
+	}
+	const auto megabytes = std::max(
+		int(base::SafeRound(RuntimeDownloadSize() / 1048576.)),
+		1);
+	return Lang2(
+		u"Скачать Python для плагинов, %1 МБ"_q,
+		u"Download Python for plugins, %1 MB"_q).arg(megabytes);
+}
+
+void ToggleRuntimeDownload(RuntimeDownloadState state) {
+	if (state.status == RuntimeDownloadStatus::Downloading) {
+		CancelRuntimeDownload();
+	} else if (state.status != RuntimeDownloadStatus::Installing) {
+		StartRuntimeDownload();
+	}
+}
+
+[[nodiscard]] QString RuntimeDownloadAbout() {
+	return Lang2(
+		u"Плагинам нужен Python. Whitegram скачает его один раз и проверит контрольную сумму перед установкой."_q,
+		u"Plugins need Python. Whitegram downloads it once and checks its checksum before installing."_q);
+}
 
 enum class EmptyPluginState {
 	Ready,
@@ -420,6 +459,11 @@ void UpdateEmptyPluginState(not_null<PluginListState*> state) {
 		break;
 	case EmptyPluginState::Unavailable:
 		state->emptyTitle = Lang2(u"Подготовим плагины"_q, u"Set up plugins"_q);
+		if (RuntimeDownloadable()) {
+			state->emptyText = RuntimeDownloadAbout();
+			state->emptyAction = RuntimeDownloadText(state->runtime);
+			break;
+		}
 		state->emptyText = Lang2(
 			u"Для работы плагинов нужен Python из комплекта Whitegram. Откройте настройки движка, чтобы узнать, чего не хватает."_q,
 			u"Plugins need the Python runtime included with Whitegram. Open engine settings to see what is missing."_q);
@@ -602,7 +646,17 @@ void ShowEngineSettings(not_null<Window::SessionController*> controller) {
 		addText(Lang2(
 			u"Плагины расширяют возможности Whitegram. Здесь можно управлять их запуском и доступом."_q,
 			u"Plugins add features to Whitegram. Manage how they run and which sources you allow."_q));
-		if (!Compiled() || !Available() || !RuntimeError().isEmpty()) {
+		if (RuntimeDownloadable()) {
+			addText(RuntimeDownloadAbout());
+			const auto download = box->addRow(object_ptr<Ui::SettingsButton>(box,
+				RuntimeDownloadValue() | rpl::map(RuntimeDownloadText),
+				st::settingsButtonNoIcon), style::margins());
+			const auto current = download->lifetime().make_state<RuntimeDownloadState>();
+			RuntimeDownloadValue() | rpl::on_next([=](RuntimeDownloadState value) {
+				*current = value;
+			}, download->lifetime());
+			download->setClickedCallback([=] { ToggleRuntimeDownload(*current); });
+		} else if (!Compiled() || !Available() || !RuntimeError().isEmpty()) {
 			addText(!Available()
 				? Lang2(u"Для запуска нужна папка python из комплекта Whitegram рядом с приложением."_q,
 					u"Place the python folder included with Whitegram next to the application."_q)
@@ -775,7 +829,10 @@ void BuildPluginsPage(Settings::Builder::SectionBuilder &builder) {
 	if (rows) {
 		const auto layout = static_cast<Ui::VerticalLayout*>(rows);
 		const auto state = layout->lifetime().make_state<PluginListState>();
-		UpdateEmptyPluginState(not_null(state));
+		RuntimeDownloadValue() | rpl::on_next([=](RuntimeDownloadState value) {
+			state->runtime = value;
+			UpdateEmptyPluginState(not_null(state));
+		}, layout->lifetime());
 		state->empty = layout->add(
 			object_ptr<Ui::SlideWrap<Ui::VerticalLayout>>(
 				layout,
@@ -830,6 +887,11 @@ void BuildPluginsPage(Settings::Builder::SectionBuilder &builder) {
 				SetEngineRunning(true);
 				break;
 			case EmptyPluginState::Unavailable:
+				if (RuntimeDownloadable()) {
+					ToggleRuntimeDownload(state->runtime);
+					break;
+				}
+				[[fallthrough]];
 			case EmptyPluginState::Failed:
 				ShowEngineSettings(not_null(controller));
 				break;

@@ -54,6 +54,18 @@
 #include <Python.h>
 #pragma pop_macro("slots")
 
+#include "base/zlib_help.h"
+#include "lang/lang_instance.h"
+#include "white/features/whitegram_backend/whitegram_backend.h"
+#include "white/features/whitegram_plugins/python_runtime_pin.h"
+
+#include <QtCore/QCryptographicHash>
+#include <QtCore/QFileInfo>
+#include <QtCore/QPointer>
+#include <QtNetwork/QNetworkAccessManager>
+#include <QtNetwork/QNetworkReply>
+#include <QtNetwork/QNetworkRequest>
+
 #include <atomic>
 #include <chrono>
 #include <deque>
@@ -132,12 +144,35 @@ void ShowToast(const QString &text) {
 	return DataPath() + u"engine.ini"_q;
 }
 
+// The SDK comes with the client: the build and the update pack.
+[[nodiscard]] QString SdkPath() {
+	return cExeDir() + u"python/whitegram/"_q;
+}
+
+// Downloaded runtime: next to the exe, or in the data folder if read-only.
+[[nodiscard]] QString InstalledRuntimePath(bool nextToExe) {
+	return (nextToExe ? cExeDir() : (cWorkingDir() + u"tdata/whitegram/"_q))
+		+ u"python-runtime/"_q;
+}
+
 [[nodiscard]] QString RuntimePath() {
+#ifdef Q_OS_WIN
+	for (const auto &path : {
+			cExeDir() + u"python/"_q,
+			InstalledRuntimePath(true),
+			InstalledRuntimePath(false) }) {
+		if (QFile::exists(path + WG_PYTHON_DLL_NAME)) {
+			return path;
+		}
+	}
+	return QString();
+#else // Q_OS_WIN
 	return cExeDir() + u"python/"_q;
+#endif // Q_OS_WIN
 }
 
 [[nodiscard]] QString HostScriptPath() {
-	return RuntimePath() + u"whitegram/whitegram_host.py"_q;
+	return SdkPath() + u"whitegram_host.py"_q;
 }
 
 [[nodiscard]] QString StartMarkerPath() {
@@ -682,7 +717,7 @@ PyObject *InitNativeModule() {
 	const auto zipName = QString(WG_PYTHON_DLL_NAME)
 		.replace(u".dll"_q, u".zip"_q);
 	const auto paths = QStringList{
-		runtime + u"whitegram"_q,
+		SdkPath(),
 		runtime,
 		runtime + zipName,
 		runtime + u"DLLs"_q,
@@ -727,8 +762,7 @@ bool Compiled() {
 
 bool Available() {
 #ifdef Q_OS_WIN
-	return QFile::exists(RuntimePath() + WG_PYTHON_DLL_NAME)
-		&& QFile::exists(HostScriptPath());
+	return !RuntimePath().isEmpty() && QFile::exists(HostScriptPath());
 #else
 	return QFile::exists(HostScriptPath());
 #endif
@@ -746,6 +780,218 @@ QString PythonVersion() {
 	return QString::fromUtf8(WG_PYTHON_VERSION_STR);
 }
 
+namespace {
+
+constexpr auto kRuntimeEntryLimit = 64 * 1024 * 1024;
+
+struct RuntimeDownload {
+	QPointer<QNetworkReply> reply;
+	bool canceled = false;
+	rpl::variable<RuntimeDownloadState> state;
+};
+
+RuntimeDownload &Downloader() {
+	static auto result = RuntimeDownload();
+	return result;
+}
+
+[[nodiscard]] QString RuLangOr(const QString &ru, const QString &en) {
+	return Lang::GetInstance().id().startsWith(u"ru"_q) ? ru : en;
+}
+
+[[nodiscard]] bool ExeDirWritable() {
+	auto probe = QFile(cExeDir() + u"python-runtime.probe"_q);
+	if (!probe.open(QIODevice::WriteOnly)) {
+		return false;
+	}
+	probe.remove();
+	return true;
+}
+
+// Rejects names that could land outside the target folder (zip-slip).
+[[nodiscard]] bool SafeEntryName(const QString &name) {
+	return !name.isEmpty()
+		&& !name.startsWith(u'/')
+		&& !name.contains(u'\\')
+		&& !name.contains(u':')
+		&& !name.split(u'/').contains(u".."_q);
+}
+
+[[nodiscard]] bool UnpackRuntime(
+		const QByteArray &bytes,
+		const QString &folder) {
+	auto zip = zlib::FileToRead(bytes);
+	if (zip.goToFirstFile() != UNZ_OK) {
+		return false;
+	}
+	const auto root = QDir::cleanPath(folder) + u'/';
+	while (true) {
+		const auto name = zip.getCurrentFileName();
+		const auto path = QDir::cleanPath(folder + u'/' + name);
+		if (!SafeEntryName(name) || !path.startsWith(root)) {
+			LOG(("WhitegramPlugins Error: bad runtime entry %1").arg(name));
+			return false;
+		}
+		if (!name.endsWith(u'/')) {
+			const auto content = zip.readCurrentFileContent(
+				kRuntimeEntryLimit);
+			auto file = QFile(path);
+			if (zip.error() != UNZ_OK
+				|| !QDir().mkpath(QFileInfo(path).absolutePath())
+				|| !file.open(QIODevice::WriteOnly)
+				|| file.write(content) != content.size()) {
+				return false;
+			}
+		}
+		const auto jump = zip.goToNextFile();
+		if (jump == UNZ_END_OF_LIST_OF_FILE) {
+			return true;
+		} else if (jump != UNZ_OK) {
+			return false;
+		}
+	}
+}
+
+// Unpacked aside and renamed in place: no half-installed runtime is seen.
+[[nodiscard]] bool InstallRuntime(const QByteArray &bytes) {
+	const auto sha256 = QCryptographicHash::hash(
+		bytes,
+		QCryptographicHash::Sha256).toHex();
+	if (bytes.size() != kRuntimeSize
+		|| sha256 != QByteArray(kRuntimeSha256)) {
+		LOG(("WhitegramPlugins Error: runtime archive rejected, "
+			"size %1, sha256 %2"
+			).arg(bytes.size()
+			).arg(QString::fromLatin1(sha256)));
+		return false;
+	}
+	const auto target = QDir::cleanPath(
+		InstalledRuntimePath(ExeDirWritable()));
+	const auto partial = target + u".partial"_q;
+	QDir(partial).removeRecursively();
+	if (!UnpackRuntime(bytes, partial)
+		|| !QDir(target).removeRecursively()
+		|| !QDir().rename(partial, target)) {
+		LOG(("WhitegramPlugins Error: runtime unpack to %1 failed"
+			).arg(target));
+		QDir(partial).removeRecursively();
+		return false;
+	}
+	return true;
+}
+
+void FinishRuntimeInstall(bool ok) {
+	auto &download = Downloader();
+	if (!ok) {
+		download.state = RuntimeDownloadState{ RuntimeDownloadStatus::Failed };
+		return;
+	}
+	download.state = RuntimeDownloadState();
+	LOG(("WhitegramPlugins: runtime installed to %1").arg(RuntimePath()));
+	Start();
+	ShowToast(Started()
+		? RuLangOr(
+			u"Python установлен, плагины запущены."_q,
+			u"Python is installed, plugins are running."_q)
+		: !EngineEnabled()
+		? RuLangOr(u"Python установлен."_q, u"Python is installed."_q)
+		: RuLangOr(
+			u"Python установлен. Перезапустите Whitegram, "
+			"чтобы запустить плагины."_q,
+			u"Python is installed. Restart Whitegram to run plugins."_q));
+	notifyListChanged();
+}
+
+} // namespace
+
+bool RuntimeDownloadable() {
+#ifdef Q_OS_WIN
+	const auto abi = QString(WG_PYTHON_DLL_NAME).mid(6).chopped(4);
+	// An archive of another Python build would not load in this client.
+	return RuntimePath().isEmpty()
+		&& QString(kRuntimeArchive).contains(u"-cp"_q + abi + u'-');
+#else // Q_OS_WIN
+	return false;
+#endif // Q_OS_WIN
+}
+
+int64 RuntimeDownloadSize() {
+	return kRuntimeSize;
+}
+
+rpl::producer<RuntimeDownloadState> RuntimeDownloadValue() {
+	return Downloader().state.value();
+}
+
+void StartRuntimeDownload() {
+	auto &download = Downloader();
+	if (download.reply
+		|| !RuntimeDownloadable()
+		|| (download.state.current().status
+			== RuntimeDownloadStatus::Installing)) {
+		return;
+	}
+	const auto custom = qEnvironmentVariable("WHITEGRAM_PYTHON_RUNTIME_URL");
+	auto request = QNetworkRequest(QUrl(custom.isEmpty()
+		? (Backend::BaseUrl() + u"/updates/"_q + kRuntimeArchive)
+		: custom));
+	request.setAttribute(
+		QNetworkRequest::RedirectPolicyAttribute,
+		QNetworkRequest::NoLessSafeRedirectPolicy);
+	request.setTransferTimeout(30 * 1000);
+	Backend::ApplyTlsPinning(request);
+	static const auto manager = new QNetworkAccessManager(
+		QCoreApplication::instance());
+	const auto reply = manager->get(request);
+	download.reply = reply;
+	download.canceled = false;
+	download.state = RuntimeDownloadState{
+		RuntimeDownloadStatus::Downloading,
+		0,
+	};
+	QObject::connect(reply, &QNetworkReply::downloadProgress, reply, [=](
+			qint64 received,
+			qint64) {
+		if (received > kRuntimeSize) {
+			reply->abort();
+			return;
+		}
+		Downloader().state = RuntimeDownloadState{
+			RuntimeDownloadStatus::Downloading,
+			int(received * 100 / kRuntimeSize),
+		};
+	});
+	QObject::connect(reply, &QNetworkReply::finished, reply, [=] {
+		reply->deleteLater();
+		auto &download = Downloader();
+		download.reply = nullptr;
+		if (download.canceled) {
+			download.state = RuntimeDownloadState();
+			return;
+		} else if (reply->error() != QNetworkReply::NoError) {
+			LOG(("WhitegramPlugins Error: runtime download failed: %1"
+				).arg(reply->errorString()));
+			download.state = RuntimeDownloadState{
+				RuntimeDownloadStatus::Failed,
+			};
+			return;
+		}
+		download.state = RuntimeDownloadState{ RuntimeDownloadStatus::Installing };
+		crl::async([bytes = reply->readAll()] {
+			const auto ok = InstallRuntime(bytes);
+			crl::on_main([=] { FinishRuntimeInstall(ok); });
+		});
+	});
+}
+
+void CancelRuntimeDownload() {
+	auto &download = Downloader();
+	if (const auto reply = download.reply.data()) {
+		download.canceled = true;
+		reply->abort();
+	}
+}
+
 void Start() {
 	auto &state = Instance();
 	if (state.started || !EngineEnabled()) {
@@ -754,12 +1000,18 @@ void Start() {
 	QDir().mkpath(DataPath());
 	if (!Available()) {
 		state.error = QString::fromUtf8("Python рантайм не найден");
+		// Lets the runtime installer be tested without the settings UI.
+		if (!qEnvironmentVariableIsEmpty("WHITEGRAM_PYTHON_RUNTIME_URL")) {
+			StartRuntimeDownload();
+		}
 		return;
 	}
+	state.error = QString();
 #ifdef Q_OS_WIN
 	const auto dll = QDir::toNativeSeparators(
 		RuntimePath() + WG_PYTHON_DLL_NAME).toStdWString();
-	if (!LoadLibraryW(dll.c_str())) {
+	// The runtime folder holds its own VC runtime DLLs.
+	if (!LoadLibraryExW(dll.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH)) {
 		state.error = QString::fromUtf8(
 			WG_PYTHON_DLL_NAME " не может быть загружена");
 		return;
@@ -1082,6 +1334,24 @@ QString RuntimeError() {
 
 QString PythonVersion() {
 	return QString();
+}
+
+bool RuntimeDownloadable() {
+	return false;
+}
+
+int64 RuntimeDownloadSize() {
+	return 0;
+}
+
+rpl::producer<RuntimeDownloadState> RuntimeDownloadValue() {
+	return rpl::single(RuntimeDownloadState());
+}
+
+void StartRuntimeDownload() {
+}
+
+void CancelRuntimeDownload() {
 }
 
 void Start() {

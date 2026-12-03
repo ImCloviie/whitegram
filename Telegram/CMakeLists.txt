@@ -379,6 +379,7 @@ set(ayugram_files
         white/features/whitegram_plugins/whitegram_plugins.h
         white/features/whitegram_plugins/whitegram_plugins_ui.cpp
         white/features/whitegram_plugins/whitegram_plugins_ui.h
+        white/features/whitegram_plugins/python_runtime_pin.h
         white/data/messages_storage.cpp
         white/data/messages_storage.h
         white/data/entities.h

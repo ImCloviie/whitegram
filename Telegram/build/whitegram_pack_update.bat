@@ -59,6 +59,8 @@ if not exist "%TGWS%" (
   exit /b 1
 )
 set "ExtraPaths=-path %TGWS% -path %TGWSLIC%"
+rem The plugin SDK; the Python runtime itself is downloaded by the client.
+for %%f in (python\whitegram\*.py) do set "ExtraPaths=!ExtraPaths! -path python\whitegram\%%~nxf"
 if exist "modules\x64\TelegramWidgetHelper.exe" set "ExtraPaths=-path modules\x64\TelegramWidgetHelper.exe !ExtraPaths!"
 if exist "%D3D%" (
   set "ExtraPaths=-path %D3D% !ExtraPaths!"

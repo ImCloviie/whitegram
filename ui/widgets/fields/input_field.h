@@ -419,6 +419,11 @@ public:
 	void setMimeDataHook(MimeDataHook hook) {
 		_mimeDataHook = std::move(hook);
 	}
+	// Code block language for pasted plain text, std::nullopt when not code.
+	using CodePasteHook = Fn<std::optional<QString>(const QString &text)>;
+	void setCodePasteHook(CodePasteHook hook) {
+		_codePasteHook = std::move(hook);
+	}
 
 	const rpl::variable<int> &scrollTop() const;
 	int scrollTopMax() const;
@@ -799,6 +804,7 @@ private:
 	bool _typingInput = false;
 	bool _typingSelectionsDirty = false;
 	MimeDataHook _mimeDataHook;
+	CodePasteHook _codePasteHook;
 	rpl::event_stream<bool> _menuShownChanges;
 	base::unique_qptr<PopupMenu> _contextMenu;
 	std::vector<ContextMenuHook> _contextMenuHooks;

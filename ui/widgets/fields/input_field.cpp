@@ -7016,12 +7016,30 @@ void InputField::insertFromMimeDataInner(const QMimeData *source) {
 		&& _mimeDataHook(source, MimeAction::Insert)) {
 		return;
 	}
+	const auto modifiers = QGuiApplication::keyboardModifiers();
+	const auto plain = (modifiers & Qt::ControlModifier)
+		&& (modifiers & Qt::ShiftModifier);
+	// HTML of editors collapses indents, so pasted code goes as plain text.
+	const auto codeLanguage = [&]() -> std::optional<QString> {
+		if (!_codePasteHook
+			|| plain
+			|| !_markdownEnabledState.enabledForTag(kTagPre)
+			|| source->hasFormat(TextUtilities::TagsMimeType())
+			|| !source->hasText()) {
+			return std::nullopt;
+		}
+		const auto current = TagWithoutCustomEmoji(
+			textCursor().charFormat().property(kTagProperty).toString());
+		for (const auto &tag : TextUtilities::SplitTags(current)) {
+			if (tag == kTagCode || IsTagPre(tag)) {
+				return std::nullopt;
+			}
+		}
+		return _codePasteHook(source->text());
+	}();
 	const auto text = [&] {
 		const auto textMime = TextUtilities::TagsTextMimeType();
 		const auto tagsMime = TextUtilities::TagsMimeType();
-		const auto modifiers = QGuiApplication::keyboardModifiers();
-		const auto plain = (modifiers & Qt::ControlModifier)
-			&& (modifiers & Qt::ShiftModifier);
 		const auto plainText = [&] {
 			_insertedTags.clear();
 			_insertedTagsAreFromMime = false;
@@ -7029,7 +7047,7 @@ void InputField::insertFromMimeDataInner(const QMimeData *source) {
 			auto result = source->text();
 			return result.replace(u"\r\n"_q, u"\n"_q);
 		};
-		if (plain) {
+		if (plain || codeLanguage) {
 			return plainText();
 		}
 		if (source->hasFormat(textMime) && source->hasFormat(tagsMime)) {
@@ -7072,6 +7090,22 @@ void InputField::insertFromMimeDataInner(const QMimeData *source) {
 		const auto added = _inner->document()->characterCount()
 			- before
 			+ removed;
+		if (codeLanguage) {
+			// A separate edit, so Ctrl+Z brings the plain paste back.
+			auto selection = textCursor();
+			selection.setPosition(from);
+			selection.setPosition(from + added, QTextCursor::KeepAnchor);
+			setTextCursor(selection);
+			if (selectionMarkdownTagForToggle(kTagCode) == kTagPre) {
+				commitMarkdownTagEdit(
+					{ from, from + added },
+					kTagPre + *codeLanguage,
+					getTextWithTagsPart(from, from + added).text);
+			} else {
+				selection.setPosition(from + added);
+				setTextCursor(selection);
+			}
+		}
 		typingAnimationsPaste(from, from + added);
 	} else {
 		ensureCursorVisible();

@@ -1911,8 +1911,57 @@ void PrepareForSending(TextWithEntities &result, int32 flags) {
 	Trim(result);
 }
 
+// Tabs in code keep their width: the text engine has no tab stops.
+static void ExpandCodeTabs(TextWithEntities &result) {
+	constexpr auto kCodeTabWidth = 4;
+	const auto len = int(result.text.size());
+	auto code = std::vector<bool>(len, false);
+	auto found = false;
+	for (const auto &entity : result.entities) {
+		const auto type = entity.type();
+		if (type != EntityType::Pre && type != EntityType::Code) {
+			continue;
+		}
+		const auto from = std::clamp(entity.offset(), 0, len);
+		const auto till = std::clamp(
+			entity.offset() + entity.length(),
+			from,
+			len);
+		for (auto i = from; i != till; ++i) {
+			code[i] = true;
+			found = found || (result.text[i] == '\t');
+		}
+	}
+	if (!found) {
+		return;
+	}
+	auto text = QString();
+	text.reserve(len);
+	auto shifts = std::vector<int>(len + 1, 0);
+	for (auto i = 0; i != len; ++i) {
+		shifts[i] = int(text.size()) - i;
+		if (code[i] && result.text[i] == '\t') {
+			text.append(QString(kCodeTabWidth, QChar(' ')));
+		} else {
+			text.append(result.text[i]);
+		}
+	}
+	shifts[len] = int(text.size()) - len;
+	for (auto &entity : result.entities) {
+		const auto from = std::clamp(entity.offset(), 0, len);
+		const auto till = std::clamp(
+			entity.offset() + entity.length(),
+			from,
+			len);
+		entity.shiftRight(shifts[from]);
+		entity.shrinkFromRight(shifts[from] - shifts[till]);
+	}
+	result.text = std::move(text);
+}
+
 // Replace bad symbols with space and remove '\r'.
 void ApplyServerCleaning(TextWithEntities &result) {
+	ExpandCodeTabs(result);
 	auto len = result.text.size();
 
 	// Replace tabs with two spaces.

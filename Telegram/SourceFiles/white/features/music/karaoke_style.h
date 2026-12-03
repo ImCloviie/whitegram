@@ -22,6 +22,8 @@ struct KaraokeStyle {
 	// 0 cards on the left, 1 cards on the right, 2 lyrics only.
 	int layout = 0;
 	bool cover = true;
+	// The "now playing" card as glass instead of the cover art.
+	bool coverGlass = false;
 	bool player = true;
 	bool widgets = true;
 	bool pill = true;

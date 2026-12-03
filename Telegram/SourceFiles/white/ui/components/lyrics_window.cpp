@@ -2668,7 +2668,10 @@ void LyricsWindow::paintNowCard(QPainter &p, std::int64_t position) {
 	const auto rect = _geometry.nowCard;
 	const auto radius = KStyle().glassRadius * s;
 	const auto &source = !_customCover.isNull() ? _customCover : _art;
-	if (source.isNull()) {
+	if (KStyle().coverGlass) {
+		paintGlass(p, rect, position);
+		paintCardContent(p, rect, position);
+	} else if (source.isNull()) {
 		auto path = QPainterPath();
 		path.addRoundedRect(rect, radius, radius);
 		p.save();
@@ -4048,7 +4051,12 @@ void LyricsWindow::paintArt(QPainter &p, const QRectF &rect, double zoom, QPoint
 }
 
 void LyricsWindow::paintGeneratedArt(QPainter &p, const QRectF &rect) const {
-	const auto accent = _accent.isValid() ? _accent : QColor(150, 20, 36);
+	// WHY: drawn only without a cover, so the card follows the scene tone.
+	const auto accent = _tone.isValid()
+		? _tone
+		: _accent.isValid()
+		? _accent
+		: QColor(110, 80, 220);
 	auto background = QLinearGradient(rect.topLeft(), rect.bottomRight());
 	background.setColorAt(0., Mix(accent, QColor(0, 0, 0), 0.35));
 	background.setColorAt(1., QColor(12, 12, 16));

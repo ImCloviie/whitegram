@@ -3417,6 +3417,7 @@ void AddKaraokeStyleSettings(
 		},
 		&st::menuIconPin);
 	toggle("cover", "Карточка «Сейчас играет»", "\"Now playing\" card", &Style::cover, &st::menuIconPhoto);
+	toggle("coverGlass", "«Сейчас играет» стеклом", "\"Now playing\" as glass", &Style::coverGlass, &st::menuIconPalette);
 	toggle("player", "Карточка плеера", "Player card", &Style::player, &st::menuIconSoundOn);
 	toggle("widgets", "Виджеты под плеером", "Widgets under the player", &Style::widgets, &st::menuIconStats);
 	toggle("pill", "Островок сверху", "Top island", &Style::pill, &st::menuIconPin);

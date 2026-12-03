@@ -268,6 +268,16 @@ void KeyManager::withPeerKeys(
 		auto &manager = KeyManager::Instance();
 		const auto pinned = manager.pinnedKeys(userId);
 		if (fetched.empty()) {
+			const auto i = manager._fresh.find(userId);
+			const auto answered = (i != manager._fresh.end())
+				&& (crl::now() - i->second.at < kFreshFor);
+			// WHY: no answer and no saved key says nothing about the peer having Whitegram.
+			if (pinned.empty() && !answered) {
+				show->showToast(IsRussian()
+					? u"Сервер ключей Whitegram недоступен. Сообщение не отправлено, попробуйте позже."_q
+					: u"Whitegram key server is unreachable. The message was not sent, try again later."_q);
+				return;
+			}
 			done(pinned);
 			return;
 		} else if (pinned.empty()) {

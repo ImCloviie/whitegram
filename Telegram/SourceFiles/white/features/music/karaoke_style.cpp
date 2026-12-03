@@ -44,6 +44,7 @@ struct State {
 	number("saturation", result.saturation, 0, 160);
 	number("layout", result.layout, 0, 2);
 	flag("cover", result.cover);
+	flag("coverGlass", result.coverGlass);
 	flag("player", result.player);
 	flag("widgets", result.widgets);
 	flag("pill", result.pill);
@@ -74,6 +75,7 @@ struct State {
 		{ u"saturation"_q, style.saturation },
 		{ u"layout"_q, style.layout },
 		{ u"cover"_q, style.cover },
+		{ u"coverGlass"_q, style.coverGlass },
 		{ u"player"_q, style.player },
 		{ u"widgets"_q, style.widgets },
 		{ u"pill"_q, style.pill },

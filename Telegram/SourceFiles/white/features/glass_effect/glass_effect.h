@@ -28,6 +28,12 @@ void RegisterSidePanel(QWidget *panel);
 // Same glass for a popup over the chat (emoji panel), inside `area`.
 void PaintPopupBackdrop(QPainter &p, QWidget *popup, QRect area, int radius);
 
+// Live blurred content under a widget that stays over the chat (music island).
+void PaintSpotBackdrop(QPainter &p, QWidget *widget, QRect area, int radius);
+
+// Stops the live snapshot once the widget no longer paints glass.
+void DropSpotBackdrop(QWidget *widget);
+
 // Applies the saved state; called once after settings are loaded.
 void init();
 

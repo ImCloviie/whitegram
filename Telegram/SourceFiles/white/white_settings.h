@@ -956,6 +956,21 @@ public:
 	[[nodiscard]] bool crashReporting() const { return _crashReporting.current(); }
 	[[nodiscard]] int avatarCorners() const { return _avatarCorners.current(); }
 	[[nodiscard]] int typingAnimation() const { return _typingAnimation.current(); }
+	[[nodiscard]] bool autocorrectEnabled() const { return _autocorrectEnabled.current(); }
+	[[nodiscard]] bool formatPastedCode() const { return _formatPastedCode.current(); }
+	[[nodiscard]] bool detectCodeLanguage() const { return _detectCodeLanguage.current(); }
+	[[nodiscard]] bool liveTranscribeEnabled() const { return _liveTranscribeEnabled.current(); }
+	[[nodiscard]] QString liveTranscribeLanguage() const { return _liveTranscribeLanguage.current(); }
+	[[nodiscard]] int liveTranscribeAnimation() const { return _liveTranscribeAnimation.current(); }
+	[[nodiscard]] int autocorrectAnimation() const { return _autocorrectAnimation.current(); }
+	[[nodiscard]] bool autocorrectAnimateWholeWord() const { return _autocorrectAnimateWholeWord.current(); }
+	[[nodiscard]] const std::vector<QString> &autocorrectExceptions() const { return _autocorrectExceptions.current(); }
+	[[nodiscard]] bool autoPunctuation() const { return _autoPunctuation.current(); }
+	[[nodiscard]] bool autoPunctuationCommas() const { return _autoPunctuationCommas.current(); }
+	[[nodiscard]] bool autoPunctuationCapitalize() const { return _autoPunctuationCapitalize.current(); }
+	[[nodiscard]] bool autoPunctuationFinalDot() const { return _autoPunctuationFinalDot.current(); }
+	[[nodiscard]] bool unlimitedPins() const { return _unlimitedPins.current(); }
+	[[nodiscard]] const std::map<std::string, std::vector<uint64>> &localPins() const { return _localPins; }
 	[[nodiscard]] bool singleCornerRadius() const { return _singleCornerRadius.current(); }
 	[[nodiscard]] bool streamerMode() const { return _streamerMode.current(); }
 	[[nodiscard]] bool hideTelegramOnViewOnce() const { return _hideTelegramOnViewOnce.current(); }
@@ -976,6 +991,7 @@ public:
 	[[nodiscard]] const QString &musicIslandCustomBackgroundPath() const { return _musicIslandCustomBackgroundPath.current(); }
 	[[nodiscard]] const QString &musicKaraokeCoverPath() const { return _musicKaraokeCoverPath.current(); }
 	[[nodiscard]] const QString &musicWeatherCity() const { return _musicWeatherCity.current(); }
+	[[nodiscard]] const QString &musicKaraokeStyle() const { return _musicKaraokeStyle.current(); }
 	[[nodiscard]] int musicIslandCustomBackgroundOpacity() const { return _musicIslandCustomBackgroundOpacity.current(); }
 	[[nodiscard]] bool musicIslandCustomBackgroundBlur() const { return _musicIslandCustomBackgroundBlur.current(); }
 	[[nodiscard]] int musicIslandCustomBackgroundDim() const { return _musicIslandCustomBackgroundDim.current(); }
@@ -1092,6 +1108,21 @@ public:
 	void setCrashReporting(bool val);
 	void setAvatarCorners(int val);
 	void setTypingAnimation(int val);
+	void setAutocorrectEnabled(bool val);
+	void setFormatPastedCode(bool val);
+	void setDetectCodeLanguage(bool val);
+	void setLiveTranscribeEnabled(bool val);
+	void setLiveTranscribeLanguage(const QString &val);
+	void setLiveTranscribeAnimation(int val);
+	void setAutocorrectAnimation(int val);
+	void setAutocorrectAnimateWholeWord(bool val);
+	void setAutocorrectExceptions(std::vector<QString> val);
+	void setAutoPunctuation(bool val);
+	void setAutoPunctuationCommas(bool val);
+	void setAutoPunctuationCapitalize(bool val);
+	void setAutoPunctuationFinalDot(bool val);
+	void setUnlimitedPins(bool val);
+	void setLocalPins(const std::string &account, std::vector<uint64> peers);
 	void setSingleCornerRadius(bool val);
 	void setStreamerMode(bool val);
 	void setHideTelegramOnViewOnce(bool val);
@@ -1112,6 +1143,7 @@ public:
 	void setMusicIslandCustomBackgroundPath(const QString &val);
 	void setMusicKaraokeCoverPath(const QString &val);
 	void setMusicWeatherCity(const QString &val);
+	void setMusicKaraokeStyle(const QString &val);
 	void setMusicIslandCustomBackgroundOpacity(int val);
 	void setMusicIslandCustomBackgroundBlur(bool val);
 	void setMusicIslandCustomBackgroundDim(int val);
@@ -1374,6 +1406,13 @@ public:
 	[[nodiscard]] rpl::producer<int> avatarCornersValue() const { return _avatarCorners.value(); }
 	[[nodiscard]] rpl::producer<int> avatarCornersChanges() const { return _avatarCorners.changes(); }
 	[[nodiscard]] rpl::producer<int> typingAnimationValue() const { return _typingAnimation.value(); }
+	[[nodiscard]] rpl::producer<bool> autocorrectEnabledValue() const { return _autocorrectEnabled.value(); }
+	[[nodiscard]] rpl::producer<bool> formatPastedCodeValue() const { return _formatPastedCode.value(); }
+	[[nodiscard]] rpl::producer<std::vector<QString>> autocorrectExceptionsValue() const { return _autocorrectExceptions.value(); }
+	[[nodiscard]] rpl::producer<bool> autoPunctuationValue() const { return _autoPunctuation.value(); }
+	[[nodiscard]] rpl::producer<bool> liveTranscribeEnabledValue() const { return _liveTranscribeEnabled.value(); }
+	[[nodiscard]] rpl::producer<QString> liveTranscribeLanguageValue() const { return _liveTranscribeLanguage.value(); }
+	[[nodiscard]] rpl::producer<bool> unlimitedPinsValue() const { return _unlimitedPins.value(); }
 	[[nodiscard]] rpl::producer<bool> singleCornerRadiusValue() const { return _singleCornerRadius.value(); }
 	[[nodiscard]] rpl::producer<bool> singleCornerRadiusChanges() const { return _singleCornerRadius.changes(); }
 	[[nodiscard]] rpl::producer<bool> streamerModeValue() const { return _streamerMode.value(); }
@@ -1460,6 +1499,15 @@ public:
   [[nodiscard]] int glassBlurStrength() const {
     return _glassBlurStrength.current();
   }
+  [[nodiscard]] rpl::producer<int> glassBlurStrengthChanges() const {
+    return _glassBlurStrength.changes();
+  }
+  [[nodiscard]] bool glassPlainBlur() const {
+    return _glassPlainBlur.current();
+  }
+  [[nodiscard]] rpl::producer<bool> glassPlainBlurValue() const {
+    return _glassPlainBlur.value();
+  }
   [[nodiscard]] bool showGlassToggleInDrawer() const {
     return _showGlassToggleInDrawer.current();
   }
@@ -1515,6 +1563,7 @@ public:
   void setGlassOpacity(int val);
   void setGlassBlur(bool val);
   void setGlassBlurStrength(int val);
+  void setGlassPlainBlur(bool val);
   void setShowGlassToggleInDrawer(bool val);
 
   void setShowCryptoInDrawer(bool val);
@@ -1816,6 +1865,22 @@ private:
   rpl::variable<bool> _crashReporting = true;
   rpl::variable<int> _avatarCorners = 23;
   rpl::variable<int> _typingAnimation = 0;
+  rpl::variable<bool> _autocorrectEnabled = false;
+  rpl::variable<bool> _formatPastedCode = true;
+  rpl::variable<bool> _detectCodeLanguage = true;
+  rpl::variable<bool> _liveTranscribeEnabled = false;
+  rpl::variable<QString> _liveTranscribeLanguage = QString("ru");
+  // 0 is the Telegram-like accent fade, 1..kTypingAnimationMax are AyuUiSettings::TypingAnimation.
+  rpl::variable<int> _liveTranscribeAnimation = 0;
+  rpl::variable<int> _autocorrectAnimation = 1;
+  rpl::variable<bool> _autocorrectAnimateWholeWord = false;
+  rpl::variable<std::vector<QString>> _autocorrectExceptions;
+  rpl::variable<bool> _autoPunctuation = false;
+  rpl::variable<bool> _autoPunctuationCommas = true;
+  rpl::variable<bool> _autoPunctuationCapitalize = true;
+  rpl::variable<bool> _autoPunctuationFinalDot = false;
+  rpl::variable<bool> _unlimitedPins = true;
+  std::map<std::string, std::vector<uint64>> _localPins;
   rpl::variable<bool> _singleCornerRadius = false;
   rpl::variable<bool> _streamerMode = false;
   rpl::variable<bool> _hideTelegramOnViewOnce = true;
@@ -1836,6 +1901,7 @@ private:
   rpl::variable<QString> _musicIslandCustomBackgroundPath;
   rpl::variable<QString> _musicKaraokeCoverPath;
   rpl::variable<QString> _musicWeatherCity;
+  rpl::variable<QString> _musicKaraokeStyle;
   rpl::variable<int> _musicIslandCustomBackgroundOpacity = 100;
   rpl::variable<bool> _musicIslandCustomBackgroundBlur = false;
   rpl::variable<int> _musicIslandCustomBackgroundDim = 35;
@@ -1882,6 +1948,8 @@ private:
   rpl::variable<int> _glassOpacity = 60;
   rpl::variable<bool> _glassBlur = true;
   rpl::variable<int> _glassBlurStrength = 40;
+  // Windows 11: plain DWM blur instead of acrylic, lighter and without noise.
+  rpl::variable<bool> _glassPlainBlur = false;
   rpl::variable<bool> _showGlassToggleInDrawer = false;
 
   rpl::variable<bool> _showCryptoInDrawer = true;

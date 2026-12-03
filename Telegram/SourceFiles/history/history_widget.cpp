@@ -293,6 +293,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "white/utils/telegram_helpers.h"
 #include "white/features/message_shot/message_shot.h"
 #include "white/features/forward/white_forward.h"
+#include "white/features/autocorrect/autocorrect.h"
 #include "boxes/abstract_box.h"
 
 
@@ -1687,6 +1688,13 @@ void HistoryWidget::initVoiceRecordBar() {
 
 	_voiceRecordBar->cancelRequests(
 	) | rpl::on_next(applyLocalDraft, lifetime());
+
+	// Whitegram: a click on the live transcription puts its text into the field.
+	_voiceRecordBar->liveTextRequests(
+	) | rpl::on_next([=](const QString &text) {
+		_field->textCursor().insertText(text);
+		_field->setFocus();
+	}, lifetime());
 
 	_voiceRecordBar->lockShowStarts(
 	) | rpl::on_next([=] {
@@ -6283,6 +6291,7 @@ void HistoryWidget::send(Api::SendOptions options) {
 		sendRichDraft(page, options);
 		return;
 	}
+	WhiteFeatures::Autocorrect::FinishMessage(_field);
 	if (!options.scheduled) {
 		auto action = Api::SendAction(_history, options);
 		action.replyTo = replyTo();

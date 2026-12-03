@@ -59,6 +59,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "white/white_settings.h"
+#include "white/features/live_transcribe/live_transcribe.h"
+#include "white/features/live_transcribe/live_transcribe_bubble.h"
 #include "boxes/abstract_box.h"
 
 
@@ -2427,6 +2429,9 @@ VoiceRecordBar::VoiceRecordBar(
 }
 
 VoiceRecordBar::~VoiceRecordBar() {
+	if (_liveTranscribing) {
+		WhiteFeatures::LiveTranscribe::Stop();
+	}
 	if (isActive()) {
 		stopRecording(StopType::Cancel);
 	}
@@ -2456,6 +2461,7 @@ void VoiceRecordBar::updateLockGeometry() {
 	const auto finalTop = me.y()
 		- st::historyRecordLockPosition.y()
 		- _lock->height();
+	_liveText->setAnchor(me);
 	const auto finalRight = _outerContainer->width()
 		- rect::right(me)
 		+ st::historyRecordLockPosition.x();
@@ -2512,6 +2518,21 @@ void VoiceRecordBar::init() {
 	if (_st.radius > 0) {
 		_backgroundRect.emplace(_st.radius, _st.bg);
 	}
+
+	// Whitegram: the words of the recording, written out above the bar.
+	using namespace WhiteFeatures;
+	_liveText = base::make_unique_q<LiveTranscribe::Bubble>(_outerContainer);
+	LiveTranscribe::Updates(
+	) | rpl::filter([=] {
+		return _liveTranscribing;
+	}) | rpl::on_next([=](const LiveTranscribe::Text &text) {
+		_liveText->setText(text);
+	}, lifetime());
+	_liveText->clicks(
+	) | rpl::on_next([=] {
+		_liveTextToField = _liveText->text();
+		stop(false);
+	}, lifetime());
 
 	// Keep VoiceRecordBar behind SendButton.
 	rpl::single(
@@ -2929,6 +2950,9 @@ void VoiceRecordBar::startRecording() {
 			instance()->start(_videoRecorder
 				? _videoRecorder->audioChunkProcessor()
 				: nullptr);
+			_liveText->clear();
+			_liveTranscribing = true;
+			WhiteFeatures::LiveTranscribe::Start();
 		}
 		instance()->updated(
 		) | rpl::on_next_error([=](const Update &update) {
@@ -3117,6 +3141,10 @@ void VoiceRecordBar::stop(bool send) {
 
 void VoiceRecordBar::finish() {
 	_recordingLifetime.destroy();
+	if (base::take(_liveTranscribing)) {
+		WhiteFeatures::LiveTranscribe::Stop();
+	}
+	_liveText->clear();
 	_lockShowing = false;
 	_inField = false;
 	_redCircleProgress = 0.;
@@ -3225,6 +3253,10 @@ void VoiceRecordBar::stopRecording(StopType type, bool ttlBeforeHide) {
 		}
 		instance()->stop(crl::guard(this, [=](Result &&data) {
 			_cancelRequests.fire({});
+			if (const auto text = base::take(_liveTextToField)
+				; !text.isEmpty()) {
+				_liveTextRequests.fire_copy(text);
+			}
 		}));
 	} else if (type == StopType::Listen) {
 		if (const auto recorder = _videoRecorder.get()) {
@@ -3623,7 +3655,12 @@ bool VoiceRecordBar::takeTTLState() const {
 void VoiceRecordBar::orderControls() {
 	stackUnder(_send.get());
 	_lock->raise();
+	_liveText->raise();
 	_level->raise();
+}
+
+rpl::producer<QString> VoiceRecordBar::liveTextRequests() const {
+	return _liveTextRequests.events();
 }
 
 void VoiceRecordBar::installListenStateFilter() {

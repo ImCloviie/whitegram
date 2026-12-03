@@ -150,6 +150,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_white_icons.h"
 #include "white/ui/context_menu/context_menu.h"
 #include "white/features/forward/white_forward.h"
+#include "white/features/local_pins/local_pins.h"
+#include "dialogs/dialogs_main_list.h"
+#include "dialogs/dialogs_pinned_list.h"
 
 
 namespace Window {
@@ -455,9 +458,30 @@ void TogglePinnedThread(
 	if (isPinned && PinnedLimitReached(controller, entry)) {
 		return;
 	}
+	const auto history = entry->asHistory();
+	const auto local = history
+		&& (isPinned
+			? WhiteFeatures::LocalPins::ShouldPinLocally(history)
+			: WhiteFeatures::LocalPins::IsLocal(history));
 
-	owner->setChatPinned(entry, FilterId(), isPinned);
-	if (const auto history = entry->asHistory()) {
+	if (local && isPinned) {
+		// Local pins go after the cloud ones, as they will after a reload.
+		owner->chatsListFor(history)->pinned()->addPinned(history);
+		owner->notifyPinnedDialogsOrderUpdated();
+	} else {
+		owner->setChatPinned(entry, FilterId(), isPinned);
+	}
+	if (local) {
+		if (isPinned) {
+			WhiteFeatures::LocalPins::Add(history);
+			controller->content()->dialogsToUp();
+		} else {
+			WhiteFeatures::LocalPins::Remove(history);
+		}
+		if (onToggled) {
+			onToggled();
+		}
+	} else if (history) {
 		const auto flags = isPinned
 			? MTPmessages_ToggleDialogPin::Flag::f_pinned
 			: MTPmessages_ToggleDialogPin::Flag(0);

@@ -69,6 +69,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "white/features/forward/white_forward.h"
+#include "white/features/autocorrect/autocorrect.h"
+#include "white/features/code_paste/code_paste.h"
 
 
 namespace {
@@ -546,6 +548,7 @@ auto InitMessageFieldHandlers(MessageFieldHandlersArgs &&args)
 	};
 	const auto field = args.field;
 	const auto session = args.session;
+	WhiteFeatures::CodePaste::Attach(field);
 	field->setTagMimeProcessor(FieldTagMimeProcessor(
 		session,
 		args.allowPremiumEmoji,
@@ -762,6 +765,7 @@ void InitSpellchecker(
 		field.get(),
 		Core::App().settings().spellcheckerEnabledValue(),
 		menuItem);
+	WhiteFeatures::Autocorrect::Attach(field);
 #endif // TDESKTOP_DISABLE_SPELLCHECK
 }
 

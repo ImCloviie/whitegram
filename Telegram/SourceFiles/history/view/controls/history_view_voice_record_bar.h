@@ -23,6 +23,10 @@ namespace style {
 struct RecordBar;
 } // namespace style
 
+namespace WhiteFeatures::LiveTranscribe {
+class Bubble;
+} // namespace WhiteFeatures::LiveTranscribe
+
 namespace Media::Capture {
 enum class Error : uchar;
 } // namespace Media::Capture
@@ -91,6 +95,8 @@ public:
 	[[nodiscard]] rpl::producer<SendActionUpdate> sendActionUpdates() const;
 	[[nodiscard]] rpl::producer<VoiceToSend> sendVoiceRequests() const;
 	[[nodiscard]] rpl::producer<> cancelRequests() const;
+	// Whitegram: the live transcription was clicked, its text goes into the field.
+	[[nodiscard]] rpl::producer<QString> liveTextRequests() const;
 	[[nodiscard]] rpl::producer<bool> recordingStateChanges() const;
 	[[nodiscard]] rpl::producer<bool> lockShowStarts() const;
 	[[nodiscard]] rpl::producer<not_null<QEvent*>> lockViewportEvents() const;
@@ -198,6 +204,10 @@ private:
 	rpl::event_stream<SendActionUpdate> _sendActionUpdates;
 	rpl::event_stream<VoiceToSend> _sendVoiceRequests;
 	rpl::event_stream<> _cancelRequests;
+	rpl::event_stream<QString> _liveTextRequests;
+	base::unique_qptr<WhiteFeatures::LiveTranscribe::Bubble> _liveText;
+	QString _liveTextToField;
+	bool _liveTranscribing = false;
 	rpl::event_stream<> _listenChanges;
 	rpl::event_stream<Error> _errors;
 

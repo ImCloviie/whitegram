@@ -41,6 +41,7 @@ constexpr auto kSliderApplyDelay = crl::time(30);
 constexpr auto kMinAlpha = 3;
 constexpr auto kLayerTintAlpha = 70;
 constexpr auto kPopupTintAlpha = 30;
+constexpr auto kSolidTintAlpha = 150;
 constexpr auto kBlurProperty = "WhitegramGlassBlur";
 constexpr auto kBackdropName = "WhitegramLayerBackdrop";
 
@@ -123,7 +124,8 @@ void SetBlurBehind(
 		not_null<QWidget*> window,
 		bool enabled,
 		QColor tint,
-		int strength) {
+		int strength,
+		bool plain) {
 	if (!window->internalWinId()) {
 		return;
 	}
@@ -157,13 +159,16 @@ void SetBlurBehind(
 		|| system.value(u"EnableTransparency"_q, 1).toInt() == 0) {
 		enabled = false;
 	}
-	const auto acrylic = kAcrylicSupported;
+	// Plain blur is the user's choice there: lighter and without the noise.
+	const auto acrylic = kAcrylicSupported && !plain;
 	const auto alpha = std::clamp(0x10 + strength * 0xD6 / 100, 0x10, 0xE6);
 	const auto gradient = DWORD((alpha << 24)
 		| (tint.blue() << 16)
 		| (tint.green() << 8)
 		| tint.red());
-	const auto key = enabled ? qint64(gradient) : qint64(-1);
+	const auto key = enabled
+		? (qint64(gradient) | (qint64(acrylic ? 1 : 0) << 32))
+		: qint64(-1);
 	if (window->property(kBlurProperty).toLongLong() == key) {
 		return;
 	}
@@ -388,7 +393,8 @@ private:
 			window,
 			settings.glassEffect() && settings.glassBlur(),
 			tint,
-			settings.glassBlurStrength());
+			settings.glassBlurStrength(),
+			settings.glassPlainBlur());
 	}
 
 	void updateWindows() {
@@ -514,21 +520,26 @@ public:
 		QWidget *host,
 		QWidget *excluded,
 		bool withHostPaint,
-		int tintAlpha)
+		int tintAlpha,
+		bool spot = false)
 	: QObject(layer.get())
 	, _layer(layer)
 	, _host(host)
 	, _excluded(excluded)
 	, _withHostPaint(withHostPaint)
-	, _tintAlpha(tintAlpha) {
+	, _tintAlpha(tintAlpha)
+	, _spot(spot) {
 		setObjectName(QLatin1String(kBackdropName));
 		layer->installEventFilter(this);
 		schedule();
+		if (_spot && layer->isVisible()) {
+			_refreshTimer.callEach(kSpotRefresh);
+		}
 	}
 
 	void paint(QPainter &p, QRect area, int radius) {
 		const auto host = _host.data();
-		if (_blurred.isNull() || !host) {
+		if (!host || (_blurred.isNull() && !_tintAlpha)) {
 			return;
 		}
 		const auto origin = _layer->mapTo(host, QPoint());
@@ -536,8 +547,16 @@ public:
 		auto path = QPainterPath();
 		path.addRoundedRect(QRectF(area), radius, radius);
 		p.setClipPath(path, Qt::IntersectClip);
-		p.setRenderHint(QPainter::SmoothPixmapTransform);
-		p.drawImage(QRect(-origin, _hostSize), _blurred);
+		// WHY: a translucent snapshot must replace the sharp text, not cover it.
+		p.setCompositionMode(QPainter::CompositionMode_Source);
+		p.fillRect(area, Qt::transparent);
+		if (!_blurred.isNull()) {
+			p.setRenderHint(QPainter::SmoothPixmapTransform);
+			p.drawImage(
+				QRect(_grabbed.topLeft() - origin, _grabbed.size()),
+				_blurred);
+		}
+		p.setCompositionMode(QPainter::CompositionMode_SourceOver);
 		// Translucent rows of the layer lie on this, so text stays readable.
 		auto tint = st::boxBg->c;
 		tint.setAlpha(_tintAlpha);
@@ -551,6 +570,11 @@ protected:
 		if (type == QEvent::Show || type == QEvent::Resize) {
 			schedule();
 		}
+		if (_spot && type == QEvent::Show) {
+			_refreshTimer.callEach(kSpotRefresh);
+		} else if (_spot && type == QEvent::Hide) {
+			_refreshTimer.cancel();
+		}
 		return false;
 	}
 
@@ -558,6 +582,8 @@ private:
 	static constexpr auto kDownscale = 4;
 	static constexpr auto kMinBlurRadius = 9;
 	static constexpr auto kGrabDelay = crl::time(150);
+	static constexpr auto kSpotRefresh = crl::time(250);
+	static constexpr auto kSpotMargin = 64;
 
 	void schedule() {
 		// A layer resizes every frame while it animates: grab once it rests.
@@ -570,8 +596,17 @@ private:
 			return;
 		}
 		const auto ratio = style::DevicePixelRatio();
+		// A spot keeps only its own surroundings, wide enough for the blur radius.
+		const auto margin = QMargins(kSpotMargin, kSpotMargin, kSpotMargin, kSpotMargin);
+		const auto area = _spot
+			? QRect(_layer->mapTo(host, QPoint()), _layer->size()).marginsAdded(
+				margin).intersected(host->rect())
+			: host->rect();
+		if (area.isEmpty()) {
+			return;
+		}
 		auto full = QImage(
-			host->size() * ratio,
+			area.size() * ratio,
 			QImage::Format_ARGB32_Premultiplied);
 		full.setDevicePixelRatio(ratio);
 		full.fill(Qt::transparent);
@@ -579,7 +614,7 @@ private:
 			auto p = QPainter(&full);
 			if (_withHostPaint) {
 				// The chat wallpaper is painted by the host itself.
-				host->render(&p, QPoint(), QRegion(), {});
+				host->render(&p, QPoint(), QRegion(area), {});
 			}
 			for (const auto child : host->children()) {
 				const auto widget = qobject_cast<QWidget*>(child);
@@ -589,10 +624,15 @@ private:
 					|| widget->isHidden()) {
 					continue;
 				}
+				const auto part = area.translated(-widget->pos()).intersected(
+					widget->rect());
+				if (part.isEmpty()) {
+					continue;
+				}
 				widget->render(
 					&p,
-					widget->pos(),
-					QRegion(),
+					part.topLeft() + widget->pos() - area.topLeft(),
+					QRegion(part),
 					QWidget::DrawChildren);
 			}
 		}
@@ -605,7 +645,7 @@ private:
 		_blurred = Images::BlurLargeImage(
 			std::move(small),
 			kMinBlurRadius + strength / 6);
-		_hostSize = host->size();
+		_grabbed = area;
 	}
 
 	const not_null<QWidget*> _layer;
@@ -613,14 +653,32 @@ private:
 	const QPointer<QWidget> _excluded;
 	const bool _withHostPaint = false;
 	const int _tintAlpha = 0;
+	const bool _spot = false;
 	QImage _blurred;
-	QSize _hostSize;
+	QRect _grabbed;
 	base::Timer _grabTimer = base::Timer([=] {
+		grab();
+		_layer->update();
+	});
+	base::Timer _refreshTimer = base::Timer([=] {
 		grab();
 		_layer->update();
 	});
 
 };
+
+// Without blur a dense film replaces the content under a layer.
+void PaintSolidBackdrop(QPainter &p, QRect area, int radius) {
+	auto tint = st::boxBg->c;
+	tint.setAlpha(kSolidTintAlpha);
+	auto hq = PainterHighQualityEnabler(p);
+	p.save();
+	p.setCompositionMode(QPainter::CompositionMode_Source);
+	p.setPen(Qt::NoPen);
+	p.setBrush(tint);
+	p.drawRoundedRect(area, radius, radius);
+	p.restore();
+}
 
 Controller *Instance() {
 	static auto instance = (Controller*)nullptr;
@@ -647,12 +705,7 @@ void PaintLayerBackdrop(QPainter &p, QWidget *layer, int radius) {
 	if (!layer || !instance || instance->backgroundOpacity() >= 1.) {
 		return;
 	} else if (!instance->layerBlurActive()) {
-		auto tint = st::boxBg->c;
-		tint.setAlpha(kLayerTintAlpha);
-		auto hq = PainterHighQualityEnabler(p);
-		p.setPen(Qt::NoPen);
-		p.setBrush(tint);
-		p.drawRoundedRect(layer->rect(), radius, radius);
+		PaintSolidBackdrop(p, layer->rect(), radius);
 		return;
 	}
 	const auto found = layer->findChild<QObject*>(
@@ -679,12 +732,7 @@ void PaintPopupBackdrop(
 	if (!popup || !instance || instance->backgroundOpacity() >= 1.) {
 		return;
 	} else if (!instance->layerBlurActive()) {
-		auto tint = st::boxBg->c;
-		tint.setAlpha(kPopupTintAlpha);
-		auto hq = PainterHighQualityEnabler(p);
-		p.setPen(Qt::NoPen);
-		p.setBrush(tint);
-		p.drawRoundedRect(area, radius, radius);
+		PaintSolidBackdrop(p, area, radius);
 		return;
 	}
 	const auto found = popup->findChild<QObject*>(
@@ -699,6 +747,33 @@ void PaintPopupBackdrop(
 			true,
 			kPopupTintAlpha);
 	backdrop->paint(p, area, radius);
+}
+
+void PaintSpotBackdrop(QPainter &p, QWidget *widget, QRect area, int radius) {
+	if (!widget || !widget->parentWidget()) {
+		return;
+	}
+	const auto found = widget->findChild<QObject*>(
+		QLatin1String(kBackdropName),
+		Qt::FindDirectChildrenOnly);
+	const auto backdrop = found
+		? static_cast<LayerBackdrop*>(found)
+		: new LayerBackdrop(
+			widget,
+			widget->parentWidget(),
+			widget,
+			true,
+			0,
+			true);
+	backdrop->paint(p, area, radius);
+}
+
+void DropSpotBackdrop(QWidget *widget) {
+	if (widget) {
+		delete widget->findChild<QObject*>(
+			QLatin1String(kBackdropName),
+			Qt::FindDirectChildrenOnly);
+	}
 }
 
 void RegisterSidePanel(QWidget *panel) {

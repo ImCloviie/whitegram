@@ -119,6 +119,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "white/utils/telegram_helpers.h"
 #include "white/features/forward/white_forward.h"
 #include "white/features/custom_archives/custom_archives.h"
+#include "white/features/local_pins/local_pins.h"
 #include "white/features/whitegram_e2ee/whitegram_e2ee.h"
 
 
@@ -469,10 +470,11 @@ void ApiWrap::savePinnedOrder(Data::Folder *folder) {
 	};
 	auto peers = QVector<MTPInputDialogPeer>();
 	peers.reserve(order.size());
-	ranges::transform(
-		order,
-		ranges::back_inserter(peers),
-		input);
+	for (const auto &key : order) {
+		if (!WhiteFeatures::LocalPins::IsLocalKey(key)) {
+			peers.push_back(input(key));
+		}
+	}
 	request(MTPmessages_ReorderPinnedDialogs(
 		MTP_flags(MTPmessages_ReorderPinnedDialogs::Flag::f_force),
 		MTP_int(folder ? folder->id() : 0),
@@ -1213,6 +1215,7 @@ mtpRequestId ApiWrap::sendPinnedDialogsRequest(
 				folder,
 				data.vmessages().v,
 				data.vdialogs().v);
+			WhiteFeatures::LocalPins::Reapply(&_session->data(), folder);
 			_session->data().chatsListChanged(folder);
 			_session->data().notifyPinnedDialogsOrderUpdated();
 		});

@@ -28,6 +28,8 @@
 #include "data/data_saved_music.h"
 #include "data/data_document_media.h"
 #include "white/features/music/music_service.h"
+#include "white/features/music/karaoke_style.h"
+#include "white/features/glass_effect/glass_effect.h"
 #include "data/data_file_origin.h"
 #include "data/data_session.h"
 #include "history/history_item.h"
@@ -120,9 +122,21 @@ constexpr auto kMarqueeSpeed = 40; // pixels per second
 			+ st::musicIslandExpandedPaddingBottom);
 }
 
+// The island is laid out at its designed size and painted through this scale.
+[[nodiscard]] float64 IslandScale() {
+	return Whitegram::Music::Style().islandScale / 100.;
+}
+
+[[nodiscard]] QSize ScaledSize(QSize size) {
+	const auto scale = IslandScale();
+	return QSize(
+		int(std::ceil(size.width() * scale)),
+		int(std::ceil(size.height() * scale)));
+}
+
 [[nodiscard]] QSize CollapsedOuterSize() {
 	const auto shadow = int(st::musicIslandShadow);
-	return CollapsedSize() + QSize(2 * shadow, 2 * shadow);
+	return ScaledSize(CollapsedSize() + QSize(2 * shadow, 2 * shadow));
 }
 
 [[nodiscard]] QColor AdjustLightness(QColor color, float64 factor) {
@@ -362,7 +376,7 @@ rpl::producer<bool> MusicIsland::shownChanges() const {
 }
 
 bool MusicIsland::fitsInParent() const {
-	const auto expanded = ExpandedSize();
+	const auto expanded = ScaledSize(ExpandedSize());
 	const auto margin = 2 * st::musicIslandScreenMargin;
 	const auto parent = parentWidget();
 	return parent
@@ -440,6 +454,18 @@ void MusicIsland::setupSettings() {
 		if (!_drag) {
 			updatePosition();
 		}
+	}, lifetime());
+
+	Whitegram::Music::StyleChanges(
+	) | rpl::on_next([=] {
+		if (!Whitegram::Music::Style().islandGlass) {
+			WhiteFeatures::GlassEffect::DropSpotBackdrop(this);
+		}
+		if (!_drag) {
+			updatePosition();
+		}
+		checkVisibility();
+		update();
 	}, lifetime());
 
 	settings->musicIslandExpandModeChanges(
@@ -684,9 +710,9 @@ void MusicIsland::updatePosition() {
 	}
 	const auto inner = islandSize(expandProgress());
 	const auto shadow = st::musicIslandShadow;
-	const auto outer = QSize(
+	const auto outer = ScaledSize(QSize(
 		inner.width() + 2 * shadow,
-		inner.height() + 2 * shadow);
+		inner.height() + 2 * shadow));
 	auto position = freeTopLeft(outer);
 	if (const auto parent = parentWidget()) {
 		// Keep the whole island (including its shadow padding) inside the
@@ -1232,6 +1258,7 @@ void MusicIsland::loadCustomBackground() {
 }
 
 void MusicIsland::activate(Part part, QPoint onPoint) {
+	onPoint = (QPointF(onPoint) / IslandScale()).toPoint();
 	const auto player = Media::Player::instance();
 	const auto type = AudioMsgId::Type::Song;
 	switch (part) {
@@ -1422,6 +1449,7 @@ const style::icon &MusicIsland::volumeIcon() const {
 }
 
 float64 MusicIsland::volumeProgressFor(QPoint point) const {
+	point = (QPointF(point) / IslandScale()).toPoint();
 	const auto layout = computeLayout(expandProgress());
 	if (layout.volume.width() <= 0.) {
 		return 0.;
@@ -1433,6 +1461,7 @@ float64 MusicIsland::volumeProgressFor(QPoint point) const {
 }
 
 MusicIsland::Part MusicIsland::partAt(QPoint point) const {
+	point = (QPointF(point) / IslandScale()).toPoint();
 	const auto expand = expandProgress();
 	const auto layout = computeLayout(expand);
 	if (!layout.island.contains(QPointF(point))) {
@@ -1491,6 +1520,7 @@ MusicIsland::Part MusicIsland::partAt(QPoint point) const {
 }
 
 float64 MusicIsland::seekProgressFor(QPoint point) const {
+	point = (QPointF(point) / IslandScale()).toPoint();
 	const auto layout = computeLayout(expandProgress());
 	if (layout.seek.width() <= 0.) {
 		return 0.;
@@ -1512,6 +1542,7 @@ void MusicIsland::paintEvent(QPaintEvent *e) {
 	const auto expand = expandProgress();
 	const auto layout = computeLayout(expand);
 
+	p.scale(IslandScale(), IslandScale());
 	p.setOpacity(shown);
 	if (shown < 1.) {
 		const auto scale = 0.88 + 0.12 * shown;
@@ -1557,15 +1588,34 @@ void MusicIsland::paintShadow(QPainter &p, const Layout &layout) const {
 	p.setOpacity(opacity);
 }
 
-void MusicIsland::paintBackground(QPainter &p, const Layout &layout) const {
-	const auto opacity = p.opacity();
+void MusicIsland::paintBackground(QPainter &p, const Layout &layout) {
 	const auto art = artMode();
+	const auto &look = Whitegram::Music::Style();
+	const auto glass = look.islandGlass;
+	if (glass) {
+		// The snapshot is in widget pixels, so it is painted without the island scale.
+		const auto scale = IslandScale();
+		p.save();
+		p.resetTransform();
+		WhiteFeatures::GlassEffect::PaintSpotBackdrop(
+			p,
+			this,
+			QRectF(
+				layout.island.topLeft() * scale,
+				layout.island.size() * scale).toAlignedRect(),
+			int(base::SafeRound(layout.radius * scale)));
+		p.restore();
+	}
+	// On glass the island's own colour is only a tint over the blurred chat.
+	const auto full = p.opacity();
+	const auto opacity = full * (glass ? look.islandGlassTint / 100. : 1.);
 
 	auto path = QPainterPath();
 	path.addRoundedRect(layout.island, layout.radius, layout.radius);
 
 	p.save();
 	p.setClipPath(path);
+	p.setOpacity(opacity);
 	if (art) {
 		// Soft diagonal wash in the cover's accent colour, deepened toward
 		// the bottom so white text and controls stay readable.
@@ -1602,6 +1652,18 @@ void MusicIsland::paintBackground(QPainter &p, const Layout &layout) const {
 		card.setColorAt(1., QColor(0, 0, 0, 26));
 		p.fillRect(layout.island, card);
 	}
+	if (glass) {
+		p.setOpacity(full);
+		auto specular = QRadialGradient(
+			QPointF(
+				layout.island.left() + layout.island.width() * 0.18,
+				layout.island.top() - layout.island.height() * 0.1),
+			std::max(layout.island.width(), layout.island.height()) * 0.8);
+		specular.setColorAt(0., QColor(255, 255, 255, 46));
+		specular.setColorAt(0.55, QColor(255, 255, 255, 10));
+		specular.setColorAt(1., QColor(255, 255, 255, 0));
+		p.fillRect(layout.island, specular);
+	}
 	const auto &settings = WhiteSettings::getInstance();
 	if (!_customBackground.isNull()
 		&& settings.musicIslandCustomBackgroundEnabled()) {
@@ -1636,7 +1698,19 @@ void MusicIsland::paintBackground(QPainter &p, const Layout &layout) const {
 	const auto line = float64(st::lineWidth);
 	auto border = art ? QColor(255, 255, 255, 40) : st::shadowFg->c;
 	p.setBrush(Qt::NoBrush);
-	p.setPen(QPen(border, line));
+	if (glass) {
+		// A lit rim from the top-left, like the karaoke glass cards.
+		auto rim = QLinearGradient(
+			layout.island.topLeft(),
+			layout.island.bottomRight());
+		rim.setColorAt(0., QColor(255, 255, 255, 120));
+		rim.setColorAt(0.35, QColor(255, 255, 255, 34));
+		rim.setColorAt(0.7, QColor(255, 255, 255, 14));
+		rim.setColorAt(1., QColor(255, 255, 255, 60));
+		p.setPen(QPen(QBrush(rim), 1.5));
+	} else {
+		p.setPen(QPen(border, line));
+	}
 	p.drawRoundedRect(
 		layout.island.marginsRemoved(
 			QMarginsF(line / 2., line / 2., line / 2., line / 2.)),
@@ -2037,9 +2111,10 @@ void MusicIsland::showMenuBelow(const QRectF &anchor) {
 		});
 	}));
 	_menu->setForcedOrigin(Ui::PanelAnimation::Origin::TopRight);
+	const auto scale = IslandScale();
 	_menu->popup(mapToGlobal(QPoint(
-		int(base::SafeRound(anchor.right())),
-		int(base::SafeRound(anchor.bottom())) + st::musicIslandModeSkip)));
+		int(base::SafeRound(anchor.right() * scale)),
+		int(base::SafeRound(anchor.bottom() * scale)) + st::musicIslandModeSkip)));
 	updateExpanded();
 	update();
 }

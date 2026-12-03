@@ -60,6 +60,7 @@ Ui::SettingsButton *WhiteSectionBuilder::addSettingToggle(
 		.icon = std::move(args.icon),
 		.keywords = std::move(args.keywords),
 		.shown = std::move(args.shown),
+		.toggled = std::move(args.toggled),
 	});
 }
 
@@ -74,7 +75,9 @@ Ui::SettingsButton *WhiteSectionBuilder::addToggle(ToggleArgs &&args) {
 		.title = std::move(args.title),
 		.st = args.icon.icon ? nullptr : &st::settingsButtonNoIcon,
 		.icon = std::move(args.icon),
-		.toggled = rpl::single(initialValue),
+		.toggled = (args.toggled
+			? std::move(args.toggled)
+			: rpl::producer<bool>(rpl::single(initialValue))),
 		.keywords = std::move(args.keywords),
 		.shown = std::move(args.shown),
 	});

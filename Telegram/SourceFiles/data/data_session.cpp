@@ -106,6 +106,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "white/data/messages_storage.h"
 #include "white/features/filters/filters_controller.h"
 #include "white/utils/telegram_helpers.h"
+#include "white/features/local_pins/local_pins.h"
 
 
 namespace Data {
@@ -2851,6 +2852,9 @@ void Session::setPinnedFromEntryList(Dialogs::Key key, bool pinned) {
 	Expects(key.entry()->folderKnown());
 
 	const auto list = chatsListFor(key.entry())->pinned();
+	if (!pinned && WhiteFeatures::LocalPins::IsLocalKey(key)) {
+		pinned = true;
+	}
 	if (pinned) {
 		list->addPinned(key);
 	} else {
@@ -2881,6 +2885,7 @@ void Session::applyPinnedChats(
 		});
 	}
 	chatsList(folder)->pinned()->applyList(this, list);
+	WhiteFeatures::LocalPins::Reapply(this, folder);
 	notifyPinnedDialogsOrderUpdated();
 }
 
@@ -2980,6 +2985,9 @@ bool Session::pinnedCanPin(not_null<Dialogs::Entry*> entry) const {
 		return pinnedChatsOrder(forum).size() < pinnedChatsLimit(forum);
 	} else {
 		const auto folder = entry->folder();
+		if (entry->asHistory() && WhiteFeatures::LocalPins::Enabled()) {
+			return true;
+		}
 		return pinnedChatsOrder(folder).size() < pinnedChatsLimit(folder);
 	}
 }
@@ -3027,9 +3035,17 @@ rpl::producer<int> Session::maxPinnedChatsLimitValue(
 	// We always use premium limit in the MainList limit producer,
 	// because it slices the list to that limit. We don't want to slice
 	// premium-ly added chats from the pinned list because of sync issues.
-	return _session->appConfig().value(
-	) | rpl::map([folder, limits = Data::PremiumLimits(_session)] {
-		return folder
+	// Whitegram: local pins above the cloud limit must not be sliced off.
+	constexpr auto kLocalPinsLimit = 1000;
+	return rpl::combine(
+		_session->appConfig().value() | rpl::map([] { return 0; }),
+		WhiteSettings::getInstance().unlimitedPinsValue()
+	) | rpl::map([folder, limits = Data::PremiumLimits(_session)](
+			int,
+			bool unlimited) {
+		return unlimited
+			? kLocalPinsLimit
+			: folder
 			? limits.dialogsFolderPinnedPremium()
 			: limits.dialogsPinnedPremium();
 	});

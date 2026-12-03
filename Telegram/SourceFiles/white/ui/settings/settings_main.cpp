@@ -18,6 +18,7 @@
 #include "white/ui/whitegram_startup_animation.h"
 #include "ui/widgets/checkbox.h"
 #include "white/features/glass_effect/glass_effect.h"
+#include "white/features/live_transcribe/live_transcribe.h"
 #include "white/features/self_destruct/self_destruct.h"
 #include "white/features/self_destruct/self_destruct_box.h"
 #include "white/features/custom_archives/custom_archives.h"
@@ -46,6 +47,8 @@
 #include "styles/style_boxes.h"
 #include "white/ui/settings/white_builder.h"
 #include "white/ui/components/typing_animation_picker.h"
+#include "white/ui/components/lyrics_window.h"
+#include "white/features/music/karaoke_style.h"
 #include "ui/toast/toast.h"
 #include "ui/painter.h"
 #include "lottie/lottie_icon.h"
@@ -2290,6 +2293,432 @@ const auto kWhitegramArchivesMeta = BuildHelper({
 	builder.addSkip();
 });
 
+[[nodiscard]] rpl::producer<QString> TrFix(const char *ru, const char *en) {
+	return trWhitegram(QString::fromUtf8(ru), QString(en));
+}
+
+void ShowAutocorrectExceptionsBox(
+		not_null<Window::SessionController*> controller) {
+	controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+		const auto settings = &WhiteSettings::getInstance();
+		box->setTitle(TrFix("Слова-исключения", "Excluded words"));
+		box->setWidth(st::boxWidth);
+		const auto field = box->addRow(object_ptr<Ui::InputField>(
+			box,
+			st::defaultInputField,
+			TrFix("Новое слово", "New word")));
+		const auto list = box->addRow(
+			object_ptr<Ui::VerticalLayout>(box),
+			QMargins());
+		const auto rebuild = [=](const std::vector<QString> &words) {
+			list->clear();
+			for (const auto &word : words) {
+				const auto row = list->add(object_ptr<Ui::SettingsButton>(
+					list,
+					rpl::single(word),
+					st::settingsButtonNoIcon));
+				const auto remove = Ui::CreateChild<Ui::IconButton>(
+					row,
+					st::boxTitleClose);
+				row->sizeValue() | rpl::on_next([=](QSize size) {
+					remove->moveToRight(
+						0,
+						(size.height() - remove->height()) / 2);
+				}, remove->lifetime());
+				remove->setClickedCallback([=] {
+					auto now = settings->autocorrectExceptions();
+					now.erase(ranges::remove(now, word), end(now));
+					settings->setAutocorrectExceptions(std::move(now));
+				});
+			}
+			list->resizeToWidth(box->width());
+		};
+		// Rows are rebuilt later: a click must not delete its own button.
+		settings->autocorrectExceptionsValue(
+		) | rpl::on_next([=](std::vector<QString> words) {
+			crl::on_main(list, [=] { rebuild(words); });
+		}, list->lifetime());
+		const auto add = [=] {
+			const auto word = field->getLastText().trimmed();
+			auto now = settings->autocorrectExceptions();
+			const auto known = ranges::any_of(now, [&](const QString &w) {
+				return !w.compare(word, Qt::CaseInsensitive);
+			});
+			if (word.isEmpty() || known) {
+				field->showError();
+				return;
+			}
+			now.push_back(word);
+			settings->setAutocorrectExceptions(std::move(now));
+			field->clear();
+		};
+		field->submits() | rpl::on_next(add, field->lifetime());
+		box->setFocusCallback([=] { field->setFocusFast(); });
+		box->addButton(TrFix("Добавить", "Add"), add);
+		box->addButton(tr::lng_close(), [=] { box->closeBox(); });
+	}));
+}
+
+void BuildAutocorrect(SectionBuilder &builder) {
+	auto white = WhiteSectionBuilder(builder);
+	const auto settings = &WhiteSettings::getInstance();
+
+	builder.addSubsectionTitle(TrFix("Автоправка", "Autocorrect"));
+	white.addSettingToggle({
+		.id = u"whitegram/autocorrectEnabled"_q,
+		.title = TrFix("Исправлять опечатки", "Fix typos"),
+		.getter = &WhiteSettings::autocorrectEnabled,
+		.setter = &WhiteSettings::setAutocorrectEnabled,
+		.keywords = {
+			u"autocorrect"_q,
+			u"spelling"_q,
+			QString::fromUtf8("автоправка"),
+			QString::fromUtf8("опечатки"),
+		},
+	});
+	builder.addSkip();
+	builder.addDividerText(TrFix(
+		"Слово исправляется, когда вы его дописали. Backspace сразу после "
+		"замены возвращает ваш вариант.",
+		"A word is fixed once you finish it. Backspace right after a fix "
+		"brings your version back."));
+	builder.addSkip();
+
+	builder.scope([&] {
+		builder.addSubsectionTitle(TrFix(
+			"Анимация исправления",
+			"Fix animation"));
+		builder.add([=](const WidgetContext &ctx)
+				-> SectionBuilder::WidgetToAdd {
+			auto names = std::vector<rpl::producer<QString>>();
+			names.push_back(TrFix("Выключена", "Off"));
+			names.push_back(TrFix("Расшифровка", "Decrypt"));
+			names.push_back(TrFix("Перелистывание", "Flip"));
+			names.push_back(TrFix("Вспышка", "Flash"));
+			names.push_back(TrFix("Перепечатка", "Retype"));
+			names.push_back(TrFix("Перечёркивание", "Strike"));
+			return {
+				.widget = object_ptr<TypingAnimationPicker>(
+					ctx.container,
+					TypingAnimationPicker::Args{
+						.names = std::move(names),
+						.sample = TrFix("привет", "hello"),
+						.typo = TrFix("превет", "helo"),
+						.current = settings->autocorrectAnimation(),
+						.chosen = [=](int index) {
+							settings->setAutocorrectAnimation(index);
+						},
+					}),
+				.margin = QMargins(
+					st::settingsButtonNoIcon.padding.left(),
+					style::ConvertScale(4),
+					st::settingsButtonNoIcon.padding.right(),
+					style::ConvertScale(4)),
+			};
+		});
+		builder.addSkip();
+		white.addSettingToggle({
+			.id = u"whitegram/autocorrectAnimateWholeWord"_q,
+			.title = TrFix(
+				"Анимировать слово целиком",
+				"Animate the whole word"),
+			.getter = &WhiteSettings::autocorrectAnimateWholeWord,
+			.setter = &WhiteSettings::setAutocorrectAnimateWholeWord,
+		});
+		builder.addSkip();
+		builder.addDividerText(TrFix(
+			"Иначе анимируются только изменённые буквы.",
+			"Otherwise only the changed letters animate."));
+		builder.addSkip();
+
+		builder.addButton({
+			.id = u"whitegram/autocorrectExceptions"_q,
+			.title = TrFix("Слова-исключения", "Excluded words"),
+			.st = &st::settingsButtonNoIcon,
+			.label = settings->autocorrectExceptionsValue(
+			) | rpl::map([](const std::vector<QString> &words) {
+				return words.empty()
+					? QString()
+					: QString::number(words.size());
+			}),
+			.onClick = [=, controller = builder.controller()] {
+				ShowAutocorrectExceptionsBox(controller);
+			},
+			.keywords = {
+				u"exceptions"_q,
+				QString::fromUtf8("исключения"),
+			},
+		});
+		builder.addSkip();
+		builder.addDividerText(TrFix(
+			"Эти слова автоправка не трогает.",
+			"Autocorrect never changes these words."));
+		builder.addSkip();
+	}, settings->autocorrectEnabledValue());
+
+	builder.addSubsectionTitle(TrFix("Пунктуация", "Punctuation"));
+	white.addSettingToggle({
+		.id = u"whitegram/autoPunctuation"_q,
+		.title = TrFix("Автопунктуация", "Auto punctuation"),
+		.getter = &WhiteSettings::autoPunctuation,
+		.setter = &WhiteSettings::setAutoPunctuation,
+		.keywords = {
+			u"punctuation"_q,
+			QString::fromUtf8("пунктуация"),
+			QString::fromUtf8("запятые"),
+		},
+	});
+	builder.scope([&] {
+		white.addSettingToggle({
+			.id = u"whitegram/autoPunctuationCommas"_q,
+			.title = TrFix(
+				"Запятые перед союзами",
+				"Commas before conjunctions"),
+			.getter = &WhiteSettings::autoPunctuationCommas,
+			.setter = &WhiteSettings::setAutoPunctuationCommas,
+		});
+		white.addSettingToggle({
+			.id = u"whitegram/autoPunctuationCapitalize"_q,
+			.title = TrFix(
+				"Заглавная буква в начале предложения",
+				"Capitalize the first letter of a sentence"),
+			.getter = &WhiteSettings::autoPunctuationCapitalize,
+			.setter = &WhiteSettings::setAutoPunctuationCapitalize,
+		});
+		white.addSettingToggle({
+			.id = u"whitegram/autoPunctuationFinalDot"_q,
+			.title = TrFix(
+				"Точка в конце сообщения",
+				"Period at the end of a message"),
+			.getter = &WhiteSettings::autoPunctuationFinalDot,
+			.setter = &WhiteSettings::setAutoPunctuationFinalDot,
+		});
+	}, settings->autoPunctuationValue());
+	builder.addSkip();
+	builder.addDividerText(TrFix(
+		"Заглавные буквы, пробелы у знаков, лишние пробелы.",
+		"Capital letters, spacing around marks, extra spaces."));
+	builder.addSkip();
+}
+
+void BuildLiveTranscribe(SectionBuilder &builder) {
+	namespace Live = WhiteFeatures::LiveTranscribe;
+	if (!Live::Available()) {
+		return;
+	}
+	auto white = WhiteSectionBuilder(builder);
+	const auto settings = &WhiteSettings::getInstance();
+	const auto ensureModel = [=] {
+		Live::RefreshModelState();
+		if (settings->liveTranscribeEnabled()) {
+			Live::DownloadModel();
+		}
+	};
+
+	builder.addSubsectionTitle(TrFix(
+		"Речь в текст при записи",
+		"Speech to text while recording"));
+	const auto toggle = white.addSettingToggle({
+		.id = u"whitegram/liveTranscribeEnabled"_q,
+		.title = TrFix(
+			"Показывать текст во время записи",
+			"Show the text while recording"),
+		.getter = &WhiteSettings::liveTranscribeEnabled,
+		.setter = &WhiteSettings::setLiveTranscribeEnabled,
+		.keywords = {
+			u"speech"_q,
+			u"transcribe"_q,
+			u"dictation"_q,
+			QString::fromUtf8("речь"),
+			QString::fromUtf8("расшифровка"),
+			QString::fromUtf8("диктовка"),
+		},
+	});
+	if (toggle) {
+		settings->liveTranscribeEnabledValue(
+		) | rpl::on_next([=](bool) {
+			ensureModel();
+		}, toggle->lifetime());
+	}
+	builder.addSkip();
+	builder.addDividerText(TrFix(
+		"Пока вы записываете голосовое или кружок, слова появляются над "
+		"панелью записи. Речь распознаётся на вашем компьютере. Нажмите на "
+		"текст, чтобы перенести его в поле ввода вместо записи. Модель "
+		"языка (около 35 МБ) скачивается один раз с GitHub.",
+		"While you record a voice or a video message, the words appear "
+		"above the record bar. Speech is recognized on your computer. Click "
+		"the text to move it into the message field instead of the "
+		"recording. The language model (about 35 MB) is downloaded once "
+		"from GitHub."));
+	builder.addSkip();
+
+	builder.scope([&] {
+		const auto controller = builder.controller();
+		builder.addButton({
+			.id = u"whitegram/liveTranscribeLanguage"_q,
+			.title = TrFix("Язык распознавания", "Recognition language"),
+			.st = &st::settingsButtonNoIcon,
+			.label = settings->liveTranscribeLanguageValue(
+			) | rpl::map([](const QString &code) {
+				for (const auto &language : Live::Languages()) {
+					if (language.code == code) {
+						return language.name;
+					}
+				}
+				return code;
+			}),
+			.onClick = [=] {
+				controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+					auto options = std::vector<QString>();
+					auto selected = 0;
+					for (const auto &language : Live::Languages()) {
+						if (language.code == settings->liveTranscribeLanguage()) {
+							selected = int(options.size());
+						}
+						options.push_back(language.name);
+					}
+					SingleChoiceBox(box, {
+						.title = TrFix(
+							"Язык распознавания",
+							"Recognition language"),
+						.options = options,
+						.initialSelection = selected,
+						.callback = [=](int index) {
+							settings->setLiveTranscribeLanguage(
+								Live::Languages()[index].code);
+							ensureModel();
+						},
+					});
+				}));
+			},
+		});
+		builder.addButton({
+			.id = u"whitegram/liveTranscribeModel"_q,
+			.title = TrFix("Модель языка", "Language model"),
+			.st = &st::settingsButtonNoIcon,
+			.label = rpl::combine(
+				Live::ModelStateValue(),
+				Live::DownloadPercentValue(),
+				TrFix("Готова", "Ready"),
+				TrFix("Скачивается", "Downloading"),
+				TrFix("Не скачана", "Not downloaded"),
+				TrFix("Ошибка, нажмите для повтора", "Failed, click to retry")
+			) | rpl::map([](
+					Live::ModelState state,
+					int percent,
+					const QString &ready,
+					const QString &downloading,
+					const QString &missing,
+					const QString &failed) -> QString {
+				switch (state) {
+				case Live::ModelState::Ready: return ready;
+				case Live::ModelState::Downloading:
+					return downloading + u" %1%"_q.arg(percent);
+				case Live::ModelState::Failed: return failed;
+				case Live::ModelState::Missing: break;
+				}
+				return missing;
+			}),
+			.onClick = [] { Live::DownloadModel(); },
+		});
+		builder.addSkip();
+
+		builder.addSubsectionTitle(TrFix(
+			"Анимация появления слов",
+			"Word animation"));
+		builder.add([=](const WidgetContext &ctx)
+				-> SectionBuilder::WidgetToAdd {
+			auto names = std::vector<rpl::producer<QString>>();
+			names.push_back(TrFix("Как в Telegram", "Like Telegram"));
+			names.push_back(TrFix("Проявление", "Fade"));
+			names.push_back(TrFix("Всплытие", "Rise"));
+			names.push_back(TrFix("Падение", "Drop"));
+			names.push_back(TrFix("Пружина", "Pop"));
+			names.push_back(TrFix("Свечение", "Glow"));
+			names.push_back(TrFix("Расшифровка", "Decrypt"));
+			return {
+				.widget = object_ptr<TypingAnimationPicker>(
+					ctx.container,
+					TypingAnimationPicker::Args{
+						.names = std::move(names),
+						.sample = TrFix("Привет", "Hello"),
+						.current = settings->liveTranscribeAnimation(),
+						.chosen = [=](int index) {
+							settings->setLiveTranscribeAnimation(index);
+						},
+					}),
+				.margin = QMargins(
+					st::settingsButtonNoIcon.padding.left(),
+					style::ConvertScale(4),
+					st::settingsButtonNoIcon.padding.right(),
+					style::ConvertScale(4)),
+			};
+		});
+		builder.addSkip();
+		builder.addDividerText(TrFix(
+			"«Как в Telegram»: новое слово подсвечено цветом акцента и "
+			"плавно становится обычным.",
+			"\"Like Telegram\": a new word glows in the accent color and "
+			"cools down to the text color."));
+		builder.addSkip();
+	}, settings->liveTranscribeEnabledValue());
+}
+
+void BuildCodePaste(SectionBuilder &builder) {
+	auto white = WhiteSectionBuilder(builder);
+	const auto settings = &WhiteSettings::getInstance();
+
+	builder.addSubsectionTitle(TrFix("Код", "Code"));
+	white.addSettingToggle({
+		.id = u"whitegram/formatPastedCode"_q,
+		.title = TrFix(
+			"Оформлять вставленный код блоком",
+			"Format pasted code as a block"),
+		.getter = &WhiteSettings::formatPastedCode,
+		.setter = &WhiteSettings::setFormatPastedCode,
+		.keywords = {
+			u"code"_q,
+			u"paste"_q,
+			QString::fromUtf8("код"),
+			QString::fromUtf8("вставка"),
+		},
+	});
+	builder.addSkip();
+	builder.addDividerText(TrFix(
+		"Вставленный код сам становится блоком с подсветкой. Отступы и "
+		"табы сохраняются.",
+		"Pasted code turns into a highlighted block. Indents and tabs are "
+		"kept."));
+	builder.addSkip();
+	const auto detect = white.addSettingToggle({
+		.id = u"whitegram/detectCodeLanguage"_q,
+		.title = TrFix("Определять язык", "Detect the language"),
+		.getter = &WhiteSettings::detectCodeLanguage,
+		.setter = &WhiteSettings::setDetectCodeLanguage,
+		.keywords = {
+			u"language"_q,
+			u"highlighting"_q,
+			QString::fromUtf8("язык"),
+			QString::fromUtf8("подсветка"),
+		},
+	});
+	if (detect) {
+		settings->formatPastedCodeValue(
+		) | rpl::on_next([=](bool enabled) {
+			detect->setDisabled(!enabled);
+			detect->setColorOverride(enabled
+				? std::nullopt
+				: std::make_optional(st::windowSubTextFg->c));
+		}, detect->lifetime());
+	}
+	builder.addSkip();
+	builder.addDividerText(TrFix(
+		"Иначе блок вставляется без подсветки.",
+		"Otherwise the block has no highlighting."));
+	builder.addSkip();
+}
+
 const auto kWhitegramAppearanceMeta = BuildHelper({
 	.id = WhitegramAppearance::Id(),
 	.parentId = WhitegramMain::Id(),
@@ -2347,9 +2776,12 @@ const auto kWhitegramAppearanceMeta = BuildHelper({
 				int min,
 				int max,
 				int current,
-				Fn<void(int)> changed) {
+				Fn<void(int)> changed,
+				rpl::producer<int> value) {
 			const auto searchTitle = std::make_shared<rpl::producer<QString>>(
 				rpl::duplicate(title));
+			const auto external = std::make_shared<rpl::producer<int>>(
+				std::move(value));
 			builder.add([=](const WidgetContext &ctx)
 			-> SectionBuilder::WidgetToAdd {
 				return {
@@ -2361,6 +2793,7 @@ const auto kWhitegramAppearanceMeta = BuildHelper({
 							.max = max,
 							.current = current,
 							.changed = changed,
+							.value = rpl::duplicate(*external),
 						}),
 				};
 			});
@@ -2376,8 +2809,25 @@ const auto kWhitegramAppearanceMeta = BuildHelper({
 				.setter = &WhiteSettings::setGlassBlur,
 				.icon = { &st::menuIconPhoto },
 				.keywords = { u"blur"_q, QString::fromUtf8("размытие") },
+				.toggled = settings.glassBlurValue(),
 			});
 			builder.scope([&] {
+				white.addSettingToggle({
+					.id = u"whitegram/glassPlainBlur"_q,
+					.title = trWhitegram(
+						QString::fromUtf8("Лёгкое размытие вместо акрила"),
+						QString("Light blur instead of acrylic")),
+					.getter = &WhiteSettings::glassPlainBlur,
+					.setter = &WhiteSettings::setGlassPlainBlur,
+					.icon = { &st::menuIconChangeColors },
+					.keywords = {
+						u"acrylic"_q,
+						u"blur"_q,
+						QString::fromUtf8("акрил"),
+						QString::fromUtf8("размытие"),
+					},
+					.toggled = settings.glassPlainBlurValue(),
+				});
 				addPercentSlider(
 					trWhitegram(
 						QString::fromUtf8("Сила размытия"),
@@ -2387,7 +2837,8 @@ const auto kWhitegramAppearanceMeta = BuildHelper({
 					WhiteSettings::getInstance().glassBlurStrength(),
 					[](int value) {
 						WhiteSettings::getInstance().setGlassBlurStrength(value);
-					});
+					},
+					settings.glassBlurStrengthChanges());
 			}, settings.glassBlurValue());
 			addPercentSlider(
 				trWhitegram(
@@ -2398,18 +2849,40 @@ const auto kWhitegramAppearanceMeta = BuildHelper({
 				WhiteSettings::getInstance().glassOpacity(),
 				[](int value) {
 					WhiteSettings::getInstance().setGlassOpacity(value);
-				});
+				},
+				settings.glassOpacityChanges());
+			builder.addButton({
+				.id = u"whitegram/glassLikeExplorer"_q,
+				.title = trWhitegram(
+					QString::fromUtf8("Как проводник"),
+					QString("Like Explorer")),
+				.st = &st::settingsButtonNoIcon,
+				.onClick = [] {
+					// Light blur under a thin film, as on the user's Explorer.
+					auto &to = WhiteSettings::getInstance();
+					to.setGlassBlur(true);
+					to.setGlassPlainBlur(true);
+					to.setGlassBlurStrength(10);
+					to.setGlassOpacity(35);
+				},
+			});
 		}, settings.glassEffectValue());
 		builder.addSkip();
 		builder.addDividerText(trWhitegram(
 			QString::fromUtf8(
 				"Прозрачным становится только фон: текст, иконки и сообщения "
 				"остаются чёткими. Боковое меню, профили и окна становятся "
-				"матовым стеклом. Первое включение требует перезапуска."),
+				"матовым стеклом. Первое включение требует перезапуска. "
+				"«Как проводник» ставит лёгкое размытие и тонкую плёнку; "
+				"лёгкое размытие в Windows 11 может отставать при "
+				"перетаскивании окна — тогда выключите его."),
 			QString(
 				"Only the background turns translucent: text, icons and "
 				"messages stay crisp. The side menu, profiles and boxes turn "
-				"into frosted glass. The first enable needs a restart.")));
+				"into frosted glass. The first enable needs a restart. "
+				"\"Like Explorer\" sets a light blur under a thin film; the "
+				"light blur may lag behind a dragged window on Windows 11, "
+				"turn it off if it does.")));
 		builder.addSkip();
 	}
 
@@ -2487,6 +2960,9 @@ const auto kWhitegramAppearanceMeta = BuildHelper({
 			"Smoothly animates the characters you type in input fields. "
 			"Only visible to you.")));
 	builder.addSkip();
+	BuildAutocorrect(builder);
+	BuildCodePaste(builder);
+	BuildLiveTranscribe(builder);
 
 	builder.addSectionButton({
 		.title = trWhitegram(
@@ -2726,6 +3202,268 @@ void ShowWeatherCityBox(not_null<Ui::GenericBox*> box) {
 	field->submits() | rpl::on_next([=](Qt::KeyboardModifiers) {
 		apply();
 	}, field->lifetime());
+}
+
+// Look of the karaoke screen, its glass cards and the island: one stored style.
+void AddKaraokeStyleSettings(
+		SectionBuilder &builder,
+		WhiteSectionBuilder &white) {
+	using Style = ::Whitegram::Music::KaraokeStyle;
+	const auto isRu = Lang::GetInstance().id().startsWith(u"ru"_q)
+		|| Lang::GetInstance().baseId().startsWith(u"ru"_q);
+	const auto text = [=](const char *ru, const char *en) {
+		return QString::fromUtf8(isRu ? ru : en);
+	};
+	const auto title = [](const char *ru, const char *en) {
+		return trWhitegram(QString::fromUtf8(ru), QString::fromUtf8(en));
+	};
+	const auto key = [](const char *name) {
+		return u"whitegram/karaoke/"_q + QString::fromLatin1(name);
+	};
+	const auto toggle = [&](
+			const char *name,
+			const char *ru,
+			const char *en,
+			bool Style::*field,
+			const style::icon *icon) {
+		white.addToggle({
+			.id = key(name),
+			.title = title(ru, en),
+			.getter = [=] { return ::Whitegram::Music::Style().*field; },
+			.setter = [=](bool value) {
+				::Whitegram::Music::UpdateStyle([&](Style &style) {
+					style.*field = value;
+				});
+			},
+			.icon = { icon },
+		});
+	};
+	const auto slider = [&](
+			const char *name,
+			const char *ru,
+			const char *en,
+			int Style::*field,
+			int from,
+			int step,
+			int steps,
+			const QString &suffix) {
+		white.addSlider({
+			.id = key(name),
+			.title = title(ru, en),
+			.steps = steps,
+			.current = std::clamp(
+				::Whitegram::Music::Style().*field,
+				from,
+				from + step * (steps - 1)),
+			.indexToValue = [=](int index) { return from + index * step; },
+			.onFinalChanged = [=](int value) {
+				::Whitegram::Music::UpdateStyle([&](Style &style) {
+					style.*field = value;
+				});
+			},
+			.formatLabel = [=](int value) {
+				return QString::number(value) + suffix;
+			},
+		});
+	};
+	const auto choice = [&](
+			const char *name,
+			const char *ru,
+			const char *en,
+			int selected,
+			std::vector<QString> options,
+			Fn<void(int)> setter,
+			const style::icon *icon) {
+		white.addChooseButton({
+			.id = key(name),
+			.title = title(ru, en),
+			.boxTitle = title(ru, en),
+			.initialSelection = selected,
+			.options = std::move(options),
+			.setter = std::move(setter),
+			.icon = { icon },
+		});
+	};
+	const auto current = ::Whitegram::Music::Style();
+
+	builder.addSkip();
+	builder.addSubsectionTitle(title("Караоке: фон и тема", "Karaoke: background and theme"));
+	choice(
+		"theme",
+		"Откуда брать цвета",
+		"Colour source",
+		std::clamp(current.theme, 0, 3),
+		{
+			text("Обложка и настроение текста", "Cover and lyric mood"),
+			text("Только обложка", "Cover only"),
+			text("Только настроение текста", "Lyric mood only"),
+			text("Свой цвет", "Own colour"),
+		},
+		[](int index) {
+			::Whitegram::Music::UpdateStyle([&](Style &style) {
+				style.theme = index;
+			});
+		},
+		&st::menuIconPalette);
+	struct Preset {
+		const char *ru;
+		const char *en;
+		QColor color;
+	};
+	static const auto presets = std::vector<Preset>{
+		{ "Фиолетовый", "Violet", QColor(110, 80, 220) },
+		{ "Синий", "Blue", QColor(60, 110, 235) },
+		{ "Бирюзовый", "Teal", QColor(40, 180, 170) },
+		{ "Зелёный", "Green", QColor(70, 190, 100) },
+		{ "Жёлтый", "Yellow", QColor(235, 190, 50) },
+		{ "Оранжевый", "Orange", QColor(240, 130, 50) },
+		{ "Красный", "Red", QColor(225, 55, 70) },
+		{ "Розовый", "Pink", QColor(240, 100, 170) },
+		{ "Серый", "Grey", QColor(120, 120, 130) },
+	};
+	auto presetNames = std::vector<QString>();
+	auto presetIndex = 0;
+	for (auto i = 0; i != int(presets.size()); ++i) {
+		presetNames.push_back(text(presets[i].ru, presets[i].en));
+		if (presets[i].color == current.color) {
+			presetIndex = i;
+		}
+	}
+	choice(
+		"color",
+		"Свой цвет фона",
+		"Own background colour",
+		presetIndex,
+		std::move(presetNames),
+		[](int index) {
+			if (index < 0 || index >= int(presets.size())) {
+				return;
+			}
+			::Whitegram::Music::UpdateStyle([&](Style &style) {
+				style.color = presets[index].color;
+				style.theme = 3;
+			});
+		},
+		&st::menuIconPalette);
+	slider("dim", "Затемнение фона", "Background dimming", &Style::dim, 0, 5, 17, u"%"_q);
+	slider("saturation", "Насыщенность фона", "Background saturation", &Style::saturation, 0, 10, 17, u"%"_q);
+	toggle("particles", "Частицы в воздухе", "Floating particles", &Style::particles, &st::menuIconStats);
+	builder.addSkip();
+	builder.addDividerText(title(
+		"Настроение определяется по словам песни: любовь, ночь, дождь, "
+		"огонь, грусть, мрак, деньги, покой. В обычном режиме оно "
+		"подмешивается к цветам обложки.",
+		"The mood comes from the lyrics: love, night, rain, fire, sadness, "
+		"darkness, money, calm. By default it is blended into the cover "
+		"colours."));
+
+	builder.addSkip();
+	builder.addSubsectionTitle(title("Караоке: раскладка", "Karaoke: layout"));
+	choice(
+		"layout",
+		"Расположение",
+		"Arrangement",
+		std::clamp(current.layout, 0, 2),
+		{
+			text("Карточки слева, текст справа", "Cards left, lyrics right"),
+			text("Текст слева, карточки справа", "Lyrics left, cards right"),
+			text("Только текст", "Lyrics only"),
+		},
+		[](int index) {
+			::Whitegram::Music::UpdateStyle([&](Style &style) {
+				style.layout = index;
+			});
+		},
+		&st::menuIconPin);
+	toggle("cover", "Карточка «Сейчас играет»", "\"Now playing\" card", &Style::cover, &st::menuIconPhoto);
+	toggle("player", "Карточка плеера", "Player card", &Style::player, &st::menuIconSoundOn);
+	toggle("widgets", "Виджеты под плеером", "Widgets under the player", &Style::widgets, &st::menuIconStats);
+	toggle("pill", "Островок сверху", "Top island", &Style::pill, &st::menuIconPin);
+	toggle("statusBar", "Строка состояния", "Status bar", &Style::statusBar, &st::menuIconStats);
+	toggle("toasts", "Уведомления по словам песни", "Notifications from the lyrics", &Style::toasts, &st::menuIconUnmute);
+	toggle("centered", "Текст по центру", "Centred lyrics", &Style::centered, &st::menuIconPalette);
+	white.addSettingToggle({
+		.id = key("neighbourBlur"),
+		.title = title("Размывать соседние строки", "Blur the neighbouring lines"),
+		.getter = &WhiteSettings::musicLyricsBlur,
+		.setter = &WhiteSettings::setMusicLyricsBlur,
+		.icon = { &st::menuIconPalette },
+	});
+
+	builder.addSkip();
+	builder.addSubsectionTitle(title("Жидкое стекло", "Liquid glass"));
+	toggle("refraction", "Преломление по краям", "Refraction at the edges", &Style::refraction, &st::menuIconPalette);
+	toggle("rim", "Светящаяся кромка", "Lit rim", &Style::rim, &st::menuIconPalette);
+	slider("glassTint", "Плотность стекла", "Glass density", &Style::glassTint, 0, 2, 21, u"%"_q);
+	slider("glassBlur", "Размытие под стеклом", "Blur under the glass", &Style::glassBlur, 0, 1, 13, QString());
+	slider("glassRadius", "Скругление карточек", "Card rounding", &Style::glassRadius, 8, 2, 21, QString());
+
+	builder.addSkip();
+	builder.addSubsectionTitle(title("Виджеты", "Widgets"));
+	const auto groups = std::array<std::pair<const char*, const char*>, 6>{{
+		{ "Здоровье", "Health" },
+		{ "Время", "Time" },
+		{ "Люди", "People" },
+		{ "Места", "Places" },
+		{ "Музыка", "Music" },
+		{ "Вещи", "Things" },
+	}};
+	for (auto i = 0; i != int(groups.size()); ++i) {
+		white.addToggle({
+			.id = key("group") + QString::number(i),
+			.title = title(groups[i].first, groups[i].second),
+			.getter = [=] {
+				return !(::Whitegram::Music::Style().hiddenGroups & (1 << i));
+			},
+			.setter = [=](bool value) {
+				::Whitegram::Music::UpdateStyle([&](Style &style) {
+					style.hiddenGroups = value
+						? (style.hiddenGroups & ~(1 << i))
+						: (style.hiddenGroups | (1 << i));
+				});
+			},
+			.icon = { &st::menuIconStats },
+		});
+	}
+	const auto &widgets = WhiteUi::LyricsWindow::Widgets();
+	const auto pin = [&](
+			const char *name,
+			const char *ru,
+			const char *en,
+			int Style::*field) {
+		auto names = std::vector<QString>{ text("По тексту песни", "Follow the lyrics") };
+		auto selected = 0;
+		for (auto i = 0; i != int(widgets.size()); ++i) {
+			names.push_back(text(widgets[i].ru, widgets[i].en));
+			if (widgets[i].id == current.*field) {
+				selected = i + 1;
+			}
+		}
+		choice(name, ru, en, selected, std::move(names), [=](int index) {
+			const auto &list = WhiteUi::LyricsWindow::Widgets();
+			const auto id = (index > 0 && index <= int(list.size()))
+				? list[index - 1].id
+				: 0;
+			::Whitegram::Music::UpdateStyle([&](Style &style) {
+				style.*field = id;
+			});
+		}, &st::menuIconPin);
+	};
+	pin("leftWidget", "Левый виджет", "Left widget", &Style::leftWidget);
+	pin("rightWidget", "Правый виджет", "Right widget", &Style::rightWidget);
+	slider("rotation", "Смена виджетов", "Widget rotation", &Style::rotation, 2, 1, 19, text(" с", " s"));
+	builder.addSkip();
+	builder.addDividerText(title(
+		"Виджеты выбираются по словам песни. Выключенная группа "
+		"заменяется другой, закреплённый виджет не меняется.",
+		"Widgets follow the words of the song. A disabled group is "
+		"replaced by another one, a pinned widget stays."));
+
+	builder.addSkip();
+	builder.addSubsectionTitle(title("Вид островка", "Island look"));
+	slider("islandScale", "Размер островка", "Island size", &Style::islandScale, 80, 5, 15, u"%"_q);
+	toggle("islandGlass", "Стекло вместо фона", "Glass instead of the fill", &Style::islandGlass, &st::menuIconPalette);
+	slider("islandGlassTint", "Плотность стекла островка", "Island glass density", &Style::islandGlassTint, 0, 5, 19, u"%"_q);
 }
 
 const auto kWhitegramMusicIslandMeta = BuildHelper({
@@ -3326,6 +4064,8 @@ const auto kWhitegramMusicIslandMeta = BuildHelper({
 				"Lyrics come from LRCLIB and NetEase. The chorus and the "
 				"pulse are computed from the track itself, on your "
 				"computer. Click the lyrics panel for full-screen karaoke.")));
+
+		AddKaraokeStyleSettings(builder, white);
 	}, WhiteSettings::getInstance().musicIslandEnabledValue());
 
 	builder.addSkip();

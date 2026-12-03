@@ -13,6 +13,8 @@ struct PercentSliderArgs {
 	int max = 100;
 	int current = 0;
 	Fn<void(int)> changed;
+	// Optional: moves the slider when the value changes elsewhere (a preset).
+	rpl::producer<int> value;
 };
 
 // A titled 1% slider: the number counts smoothly, a click on it types a value.

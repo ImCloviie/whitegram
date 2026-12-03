@@ -11,6 +11,7 @@
 #include <QtCore/QTimer>
 
 #include "white/white_settings.h"
+#include "white/features/music/karaoke_style.h"
 #include "settings.h"
 #include "base/event_filter.h"
 #include "core/application.h"
@@ -43,6 +44,7 @@
 #include <QtGui/QCloseEvent>
 #include <QtGui/QKeyEvent>
 #include <QtGui/QTextDocument>
+#include <QtGui/QTextOption>
 #include <QtGui/QMouseEvent>
 #include <QtGui/QPainterPath>
 #include <QtGui/QWheelEvent>
@@ -79,6 +81,16 @@ constexpr auto kInterludeMs = 4000;
 
 const auto kRed = QColor(255, 46, 66);
 const auto kOrange = QColor(255, 159, 10);
+
+[[nodiscard]] const ::Whitegram::Music::KaraokeStyle &KStyle() {
+	return ::Whitegram::Music::Style();
+}
+
+[[nodiscard]] QString Tr(const char *ru, const char *en) {
+	const auto &lang = Lang::GetInstance();
+	const auto russian = lang.id().startsWith(u"ru"_q) || lang.baseId().startsWith(u"ru"_q);
+	return QString::fromUtf8(russian ? ru : en);
+}
 
 [[nodiscard]] double Smooth(double t) {
 	t = std::clamp(t, 0., 1.);
@@ -253,6 +265,25 @@ struct CoverTone {
 	return result;
 }
 
+// Moves a colour around the hue circle toward another one, the short way.
+[[nodiscard]] QColor TowardHue(QColor color, QColor target, double t) {
+	const auto from = std::max(0., double(color.hsvHueF()));
+	const auto to = std::max(0., double(target.hsvHueF()));
+	auto delta = to - from;
+	if (delta > 0.5) {
+		delta -= 1.;
+	} else if (delta < -0.5) {
+		delta += 1.;
+	}
+	const auto hue = from + delta * t;
+	const auto saturation = color.hsvSaturationF() + (target.hsvSaturationF() - color.hsvSaturationF()) * t;
+	const auto value = color.valueF() + (target.valueF() - color.valueF()) * t;
+	return QColor::fromHsvF(
+		hue - std::floor(hue),
+		std::clamp(double(saturation), 0., 1.),
+		std::clamp(double(value), 0., 1.));
+}
+
 [[nodiscard]] CoverTone ExtractTone(const QImage &source) {
 	auto result = CoverTone();
 	if (source.isNull()) {
@@ -319,7 +350,10 @@ struct CoverTone {
 		bool blue,
 		const QImage &blurred,
 		const CoverTone &tone,
-		bool bleeding) {
+		bool bleeding,
+		int dim,
+		int saturation,
+		int glassBlur) {
 	auto result = Backdrop();
 	const auto width = size.width();
 	const auto height = size.height();
@@ -386,6 +420,24 @@ struct CoverTone {
 		vignette.setColorAt(0.5, QColor(0, 0, 0, 0));
 		vignette.setColorAt(1., QColor(0, 0, 0, 150));
 		q.fillRect(full, vignette);
+		if (dim > 0) {
+			q.fillRect(full, QColor(0, 0, 0, std::clamp(dim, 0, 80) * 255 / 100));
+		}
+	}
+	if (saturation != 100) {
+		// The cover photo carries its own colours, so the user's saturation is applied to the finished scene.
+		const auto factor = std::clamp(saturation, 0, 160) / 100.;
+		for (auto y = 0; y != background.height(); ++y) {
+			auto line = reinterpret_cast<QRgb*>(background.scanLine(y));
+			for (auto x = 0; x != background.width(); ++x) {
+				const auto pixel = line[x];
+				const auto luma = 0.3 * qRed(pixel) + 0.59 * qGreen(pixel) + 0.11 * qBlue(pixel);
+				const auto shift = [&](int channel) {
+					return std::clamp(int(luma + (channel - luma) * factor), 0, 255);
+				};
+				line[x] = qRgb(shift(qRed(pixel)), shift(qGreen(pixel)), shift(qBlue(pixel)));
+			}
+		}
 	}
 	{
 		auto small = background.scaled(
@@ -406,7 +458,9 @@ struct CoverTone {
 				line[x] = qRgb(vivid(qRed(pixel)), vivid(qGreen(pixel)), vivid(qBlue(pixel)));
 			}
 		}
-		result.frost = Images::BlurLargeImage(std::move(small), 3);
+		result.frost = (glassBlur > 0)
+			? Images::BlurLargeImage(std::move(small), std::min(glassBlur, 12))
+			: std::move(small);
 	}
 	result.background = std::move(background);
 
@@ -547,6 +601,12 @@ enum Category {
 	kMissed,
 	kRun,
 	kNumber,
+	kDate,
+	kMoney,
+	kSpeed,
+	kFire,
+	kSecret,
+	kMoon,
 	kCategoryCount,
 };
 
@@ -671,6 +731,12 @@ const std::vector<CategoryInfo> &Categories() {
 		{ kAnger, { "злиш", "злюсь", "злая", "злой", "бесиш", "бесит", "ненавиж", "набить", "драк", "руга", "крич", "тупые", "тупая", "hate", "angry", "mad" }, QColor(255, 60, 80), kNoSticker },
 		{ kQueen, { "царица", "царицу", "королев", "принцесс", "бледн", "queen", "princess", "pale" }, QColor(150, 200, 255), kStickerCrown },
 		{ kSnow, { "снег", "снеж", "зима", "зиму", "зимн", "мороз", "холод", "лед", "вьюг", "метел", "winter", "snow", "frost", "ice" }, QColor(170, 215, 255), kStickerSnow },
+		{ kMoon, { "луна=", "луну=", "луны=", "луне=", "лунн", "полнолун", "moon", "lunar" }, QColor(205, 195, 255), kStickerMoon },
+		{ kFire, { "огонь", "огня", "огне=", "огнем", "горю=", "горит", "гореть", "сгора", "пламя", "пламен", "пожар", "костер", "костр", "fire", "burn", "flame", "blaze" }, QColor(255, 150, 70), kNoSticker },
+		{ kMoney, { "деньг", "денег", "бабки", "бабок", "бабло", "кэш", "налич", "купюр", "доллар", "рубл", "богат", "money", "cash", "dollar", "rich=", "racks", "bands" }, QColor(130, 225, 150), kNoSticker },
+		{ kSpeed, { "скорост", "гоню=", "гонк", "тачк", "мотор", "трасс", "педал", "speed", "drive", "drivin", "engine", "highway", "racing" }, QColor(), kNoSticker },
+		{ kSecret, { "секрет", "тайн", "ложь", "лжешь", "врешь", "пароль", "secret", "lies=", "liar", "password" }, QColor(), kNoSticker },
+		{ kDate, { "завтра", "вчера", "календар", "январ", "феврал", "апрел", "август", "сентябр", "октябр", "ноябр", "декабр", "понедельник", "пятниц", "суббот", "воскресен", "tomorrow", "yesterday", "monday", "friday", "saturday", "sunday", "december", "january" }, QColor(), kNoSticker },
 		{ kNight, { "ночь", "ночью", "ночн", "луна", "луну", "звезд", "ждал", "жду", "ждать", "утро", "night", "moon", "midnight" }, QColor(175, 150, 255), kStickerMoon },
 		{ kFriends, { "друз", "друг", "люди", "толп", "friends", "people" }, QColor(255, 130, 200), kNoSticker },
 		{ kWords, { "сказать", "слова", "скажу", "напиш", "сообщ", "звон", "смс", "words", "call", "text" }, QColor(), kNoSticker },
@@ -783,6 +849,70 @@ LyricsWindow::LyricsWindow(not_null<QWidget*> parent)
 		_layoutSize = QSize();
 		update();
 	}, lifetime());
+	::Whitegram::Music::StyleChanges(
+	) | rpl::on_next([=] {
+		applyStyle();
+	}, lifetime());
+}
+
+void LyricsWindow::applyStyle() {
+	_glassCache.clear();
+	_cardArt = QPixmap();
+	_toastCache = QPixmap();
+	_widgetFrameKind = { Widget::None, Widget::None };
+	_layoutSize = QSize();
+	_rotationAt = 0;
+	updateTone();
+	requestBackdrop(false);
+	update();
+}
+
+const std::vector<LyricsWindow::WidgetInfo> &LyricsWindow::Widgets() {
+	// Groups: 0 health, 1 time, 2 people, 3 places, 4 music, 5 things.
+	static const auto result = std::vector<WidgetInfo>{
+		{ int(Widget::Pulse), "Пульс", "Heart rate", 0 },
+		{ int(Widget::Pills), "Лекарства", "Medications", 0 },
+		{ int(Widget::Sleep), "Сон", "Sleep", 0 },
+		{ int(Widget::Battery), "Заряд", "Battery", 0 },
+		{ int(Widget::Paleness), "Бледность", "Paleness", 0 },
+		{ int(Widget::Rings), "Кольца активности", "Activity rings", 0 },
+		{ int(Widget::Steps), "Шаги", "Steps", 0 },
+		{ int(Widget::Heat), "Температура", "Temperature", 0 },
+		{ int(Widget::Clock), "Часы", "Clock", 1 },
+		{ int(Widget::StoppedClock), "Остановленные часы", "Stopped clock", 1 },
+		{ int(Widget::Alarm), "Будильник", "Alarm", 1 },
+		{ int(Widget::Stopwatch), "Секундомер", "Stopwatch", 1 },
+		{ int(Widget::Infinity), "Бесконечность", "Infinity", 1 },
+		{ int(Widget::ScreenTime), "Экранное время", "Screen time", 1 },
+		{ int(Widget::Calendar), "Календарь", "Calendar", 1 },
+		{ int(Widget::Moon), "Фаза луны", "Moon phase", 1 },
+		{ int(Widget::Messages), "Сообщения", "Messages", 2 },
+		{ int(Widget::Friends), "Друзья", "Friends", 2 },
+		{ int(Widget::FaceId), "Face ID", "Face ID", 2 },
+		{ int(Widget::Emblem), "Эмблема", "Emblem", 2 },
+		{ int(Widget::Ring), "Кольцо", "Ring", 2 },
+		{ int(Widget::MissedList), "Пропущенные", "Missed calls", 2 },
+		{ int(Widget::Phone), "Телефон", "Phone", 2 },
+		{ int(Widget::Target), "Цель", "Target", 2 },
+		{ int(Widget::Block), "Блокировка", "Block", 2 },
+		{ int(Widget::Weather), "Погода", "Weather", 3 },
+		{ int(Widget::Radar), "Радар", "Radar", 3 },
+		{ int(Widget::Route), "Маршрут", "Route", 3 },
+		{ int(Widget::Geo), "Геопозиция", "Location", 3 },
+		{ int(Widget::Compass), "Компас", "Compass", 3 },
+		{ int(Widget::Speed), "Спидометр", "Speedometer", 3 },
+		{ int(Widget::Recorder), "Диктофон", "Voice memo", 4 },
+		{ int(Widget::Spectrum), "Спектр", "Spectrum", 4 },
+		{ int(Widget::Rhythm), "Ритм", "Rhythm", 4 },
+		{ int(Widget::Note), "Заметка с припевом", "Chorus note", 4 },
+		{ int(Widget::Counter), "Счётчик слова", "Word counter", 5 },
+		{ int(Widget::Dots), "Точки", "Dots", 5 },
+		{ int(Widget::Reminders), "Напоминания", "Reminders", 5 },
+		{ int(Widget::Search), "Поиск", "Search", 5 },
+		{ int(Widget::Wallet), "Кошелёк", "Wallet", 5 },
+		{ int(Widget::Lock), "Замок", "Locked note", 5 },
+	};
+	return result;
 }
 
 void LyricsWindow::toggle(bool shown) {
@@ -952,6 +1082,7 @@ void LyricsWindow::setLyrics(const Lyrics::Data &data, bool loading) {
 	_layoutSize = QSize();
 	detectTheme();
 	buildScenes();
+	updateTone();
 	_translation = {};
 	requestTranslation();
 	requestBackdrop(false);
@@ -1079,7 +1210,7 @@ QFont LyricsWindow::makeFont(double size, int weight) const {
 
 QFont LyricsWindow::lyricFont() const {
 	const auto scale = WhiteSettings::getInstance().musicLyricsFontScale() / 100.;
-	const auto narrow = _geometry.nowCard.isEmpty();
+	const auto narrow = !_geometry.wide;
 	const auto size = narrow
 		? std::clamp(_geometry.lyrics.width() * 0.08, 24., 64.)
 		: 72. * _geometry.unit;
@@ -1090,7 +1221,7 @@ QFont LyricsWindow::lyricFont() const {
 }
 
 double LyricsWindow::anchorY() const {
-	return _geometry.lyrics.top() + (_geometry.nowCard.isEmpty()
+	return _geometry.lyrics.top() + (!_geometry.wide
 		? _geometry.lyrics.height() * 0.18
 		: _geometry.lyrics.height() * 0.3);
 }
@@ -1151,13 +1282,39 @@ void LyricsWindow::computeGeometry() {
 	g.close = QRectF(w - 58. * s, 18. * s, 38. * s, 38. * s);
 	g.pill = R(960. - 162., 18., 324., 58.);
 	g.nowCard = g.playerCard = g.leftCard = g.rightCard = g.wideCard = QRectF();
-	if (w >= 900.) {
-		g.nowCard = R(100., 122., 715., 315.);
-		g.playerCard = R(100., 457., 715., 197.);
-		g.leftCard = R(100., 682., 350., 328.);
-		g.rightCard = R(466., 682., 350., 328.);
-		const auto left = ox + 895. * s;
-		g.lyrics = QRectF(left, oy + 168. * s, w - left - 60. * s, h - oy - 168. * s);
+	g.save = g.more = g.seek = g.volumeIcon = g.volume = QRectF();
+	g.previous = g.playPause = g.next = g.repeat = g.order = QRectF();
+	const auto &style = KStyle();
+	g.wide = (w >= 900.);
+	g.cards = g.wide
+		&& (style.layout != 2)
+		&& (style.cover || style.player || style.widgets);
+	if (g.cards) {
+		// Cards stack from the top; a hidden one gives its place to the next.
+		const auto mirrored = (style.layout == 1);
+		const auto x = mirrored ? 1105. : 100.;
+		auto y = 122.;
+		if (style.cover) {
+			g.nowCard = R(x, y, 715., 315.);
+			y += 335.;
+		}
+		if (style.player) {
+			g.playerCard = R(x, y, 715., 197.);
+			y += 225.;
+		}
+		if (style.widgets) {
+			g.leftCard = R(x, y, 350., 328.);
+			g.rightCard = R(x + 366., y, 350., 328.);
+		}
+		if (mirrored) {
+			g.lyrics = QRectF(ox + 100. * s, oy + 168. * s, 925. * s, h - oy - 168. * s);
+		} else {
+			const auto left = ox + 895. * s;
+			g.lyrics = QRectF(left, oy + 168. * s, w - left - 60. * s, h - oy - 168. * s);
+		}
+	} else if (g.wide) {
+		const auto column = std::min(w - 120. * s, 1100. * s);
+		g.lyrics = QRectF((w - column) / 2., oy + 168. * s, column, h - oy - 168. * s);
 	} else {
 		g.lyrics = QRectF(40. * s, oy + 168. * s, w - 80. * s, h - oy - 168. * s);
 	}
@@ -1186,9 +1343,10 @@ void LyricsWindow::relayout() {
 	const auto metrics = QFontMetricsF(_font);
 	_rowHeight = metrics.height() * 1.04;
 	_ascent = metrics.ascent();
-	const auto maxWidth = _geometry.nowCard.isEmpty()
+	const auto maxWidth = !_geometry.wide
 		? _geometry.lyrics.width()
-		: std::min(_geometry.lyrics.width(), 640. * _geometry.unit);
+		: std::min(_geometry.lyrics.width(), (_geometry.cards ? 640. : 1000.) * _geometry.unit);
+	const auto centered = KStyle().centered;
 	const auto gap = _rowHeight * 0.28;
 	_translationFont = makeFont(std::max(13., _font.pixelSize() * 0.36), QFont::Normal);
 	_translationChip = std::max(16., _font.pixelSize() * 0.3);
@@ -1238,6 +1396,20 @@ void LyricsWindow::relayout() {
 				x += metrics.horizontalAdvance(line.words[k].text);
 			}
 			i = till + 1;
+		}
+		if (centered) {
+			// Each visual row is centred in the lyric column on its own.
+			for (auto from = 0; from < count;) {
+				auto till = from;
+				while (till + 1 < count && line.boxes[till + 1].y() == line.boxes[from].y()) {
+					++till;
+				}
+				const auto shift = (_geometry.lyrics.width() - line.boxes[till].right()) / 2.;
+				for (auto k = from; k <= till && shift > 0.; ++k) {
+					line.boxes[k].translate(shift, 0.);
+				}
+				from = till + 1;
+			}
 		}
 		line.fx.assign(count, kFxNone);
 		line.numbers.assign(count, 0);
@@ -1411,6 +1583,8 @@ std::uint64_t LyricsWindow::backdropKey() const {
 	result = result * 31 + (_theme == Theme::Health ? 1 : 0);
 	result = result * 31 + (_tone.isValid() ? _tone.rgb() : 0u);
 	result = result * 31 + (_toneSecond.isValid() ? _toneSecond.rgb() : 0u);
+	const auto &style = KStyle();
+	result = result * 31 + std::uint64_t(style.dim * 1000000 + style.saturation * 1000 + style.glassBlur);
 	return result ? result : 1;
 }
 
@@ -1428,6 +1602,9 @@ void LyricsWindow::requestBackdrop(bool sync) {
 	const auto blue = _bluePalette;
 	const auto tone = CoverTone{ .main = _tone, .second = _toneSecond, .mono = _toneMono };
 	const auto bleeding = (_theme == Theme::Health);
+	const auto dim = KStyle().dim;
+	const auto saturation = KStyle().saturation;
+	const auto glassBlur = KStyle().glassBlur;
 	auto blurred = !_customBlurred.isNull()
 		? _customBlurred
 		: _blurred.isNull()
@@ -1435,7 +1612,7 @@ void LyricsWindow::requestBackdrop(bool sync) {
 		: _blurred.toImage();
 	if (sync) {
 		_backdropPending = 0;
-		auto result = BuildBackdrop(size, ratio, purple, blue, blurred, tone, bleeding);
+		auto result = BuildBackdrop(size, ratio, purple, blue, blurred, tone, bleeding, dim, saturation, glassBlur);
 		applyBackdrop(
 			key,
 			std::move(result.background),
@@ -1447,7 +1624,7 @@ void LyricsWindow::requestBackdrop(bool sync) {
 	_backdropPending = key;
 	const auto weak = QPointer<LyricsWindow>(this);
 	crl::async([=, blurred = std::move(blurred)] {
-		auto result = BuildBackdrop(size, ratio, purple, blue, blurred, tone, bleeding);
+		auto result = BuildBackdrop(size, ratio, purple, blue, blurred, tone, bleeding, dim, saturation, glassBlur);
 		crl::on_main([=, result = std::move(result)]() mutable {
 			const auto strong = weak.data();
 			if (!strong || strong->_backdropPending != key) {
@@ -1648,13 +1825,15 @@ void LyricsWindow::tickHeart(double dt, std::int64_t position) {
 
 void LyricsWindow::tickParticles(double dt, std::int64_t position) {
 	const auto rain = (_theme == Theme::Rain) ? 1. : _moodRain;
-	const auto boost = (1. + 1.6 * pulse(position)) * (1. + 8. * rain);
+	// Embers of a fire track rise; everything else falls.
+	const auto rising = (_theme == Theme::Fire) && (rain < 0.3);
+	const auto boost = (1. + 1.6 * pulse(position)) * (1. + 8. * rain) * (rising ? -2.5 : 1.);
 	const auto seconds = crl::now() / 1000.;
 	for (auto &particle : _particles) {
 		particle.y += particle.speed * dt * boost;
 		particle.x += std::sin(seconds * 0.35 + particle.phase) * 0.0006;
-		if (particle.y > 1.05) {
-			particle.y = -0.05;
+		if (particle.y > 1.05 || particle.y < -0.06) {
+			particle.y = rising ? 1.05 : -0.05;
 			particle.x = Hash01(std::uint32_t(seconds * 1000), std::uint32_t(particle.phase * 100), 9);
 		}
 		if (particle.x < -0.05) {
@@ -1958,12 +2137,17 @@ void LyricsWindow::paintContent(QPainter &p) {
 		_sectionTime[index] += (now - mark) / 1e6;
 		mark = now;
 	};
+	const auto &style = KStyle();
 	paintBackground(p, current);
-	paintParticles(p, false);
+	if (style.particles) {
+		paintParticles(p, false);
+	}
 	section(0);
 	p.save();
 	if (!_geometry.nowCard.isEmpty()) {
 		paintNowCard(p, current);
+	}
+	if (!_geometry.playerCard.isEmpty()) {
 		paintPlayerCard(p, current);
 	}
 	section(1);
@@ -1973,11 +2157,19 @@ void LyricsWindow::paintContent(QPainter &p) {
 	paintLyrics(p, current + _lyricsOffset);
 	section(3);
 	p.restore();
-	paintParticles(p, true);
-	paintStatusBar(p);
-	paintPill(p, current);
-	paintWeatherChip(p);
-	paintToast(p);
+	if (style.particles) {
+		paintParticles(p, true);
+	}
+	if (style.statusBar) {
+		paintStatusBar(p);
+	}
+	if (style.pill) {
+		paintPill(p, current);
+		paintWeatherChip(p);
+	}
+	if (style.toasts) {
+		paintToast(p);
+	}
 	section(4);
 }
 
@@ -2040,7 +2232,12 @@ void LyricsWindow::paintParticles(QPainter &p, bool front) {
 		}
 		const auto &particle = _particles[i];
 		const auto twinkle = 0.75 + 0.25 * std::sin(crl::now() / 600. + particle.phase);
-		p.setBrush(QColor(255, 255, 255, int(255 * particle.alpha * twinkle * (front ? 0.7 : 1.))));
+		const auto alpha = int(255 * particle.alpha * twinkle * (front ? 0.7 : 1.));
+		p.setBrush((_theme == Theme::Fire)
+			? QColor(255, 170, 90, alpha)
+			: (_theme == Theme::Gold)
+			? QColor(255, 225, 150, alpha)
+			: QColor(255, 255, 255, alpha));
 		const auto r = particle.radius * u;
 		const auto center = QPointF(particle.x * width(), particle.y * height());
 		if ((_theme == Theme::Rain || _moodRain > 0.3) && particle.radius < 4.) {
@@ -2055,7 +2252,8 @@ void LyricsWindow::paintParticles(QPainter &p, bool front) {
 
 void LyricsWindow::paintGlass(QPainter &p, const QRectF &rect, std::int64_t position) {
 	const auto s = _geometry.unit;
-	const auto radius = 30. * s;
+	const auto &look = KStyle();
+	const auto radius = look.glassRadius * s;
 	auto cached = (const QPixmap*)nullptr;
 	for (const auto &[area, pixmap] : _glassCache) {
 		if (area == rect) {
@@ -2075,9 +2273,21 @@ void LyricsWindow::paintGlass(QPainter &p, const QRectF &rect, std::int64_t posi
 			auto path = QPainterPath();
 			path.addRoundedRect(local, radius, radius);
 			q.setClipPath(path);
-			q.drawImage(local, RefractedGlass(_frostImage, size(), rect, radius, s, ratio));
+			if (look.refraction) {
+				q.drawImage(local, RefractedGlass(_frostImage, size(), rect, radius, s, ratio));
+			} else if (!_frostImage.isNull() && width() > 0 && height() > 0) {
+				// Flat frosted glass: the blurred scene under the card, no lens at the rim.
+				const auto scaleX = double(_frostImage.width()) / width();
+				const auto scaleY = double(_frostImage.height()) / height();
+				q.setRenderHint(QPainter::SmoothPixmapTransform);
+				q.drawImage(local, _frostImage, QRectF(
+					rect.left() * scaleX,
+					rect.top() * scaleY,
+					rect.width() * scaleX,
+					rect.height() * scaleY));
+			}
 			// Frosted glass: a light veil, a specular bloom from the top-left and depth at the bottom.
-			q.fillRect(local, QColor(255, 255, 255, 14));
+			q.fillRect(local, QColor(255, 255, 255, std::clamp(look.glassTint, 0, 40) * 255 / 100));
 			auto specular = QRadialGradient(
 				QPointF(local.width() * 0.18, -local.height() * 0.1),
 				std::max(local.width(), local.height()) * 0.8);
@@ -2092,6 +2302,11 @@ void LyricsWindow::paintGlass(QPainter &p, const QRectF &rect, std::int64_t posi
 			q.fillRect(local, depth);
 			q.setClipping(false);
 			q.setBrush(Qt::NoBrush);
+		}
+		if (look.rim) {
+			auto q = QPainter(&image);
+			auto hq = PainterHighQualityEnabler(q);
+			const auto local = QRectF(QPointF(), rect.size());
 			auto rim = QLinearGradient(local.topLeft(), local.bottomRight());
 			rim.setColorAt(0., QColor(255, 255, 255, 120));
 			rim.setColorAt(0.35, QColor(255, 255, 255, 34));
@@ -2451,7 +2666,7 @@ void LyricsWindow::paintPill(QPainter &p, std::int64_t position) {
 void LyricsWindow::paintNowCard(QPainter &p, std::int64_t position) {
 	const auto s = _geometry.unit;
 	const auto rect = _geometry.nowCard;
-	const auto radius = 30. * s;
+	const auto radius = KStyle().glassRadius * s;
 	const auto &source = !_customCover.isNull() ? _customCover : _art;
 	if (source.isNull()) {
 		auto path = QPainterPath();
@@ -2909,10 +3124,19 @@ void LyricsWindow::paintToast(QPainter &p) {
 		return;
 	}
 	const auto s = _geometry.unit;
-	const auto narrow = _geometry.nowCard.isEmpty();
-	const auto w = narrow ? std::min(width() - 60. * s, 640. * s) : std::min(660. * s, width() - _geometry.lyrics.left() - 40. * s);
+	const auto narrow = !_geometry.cards;
+	const auto mirrored = !narrow && (KStyle().layout == 1);
+	const auto w = narrow
+		? std::min(width() - 60. * s, 640. * s)
+		: mirrored
+		? std::min(660. * s, _geometry.lyrics.width())
+		: std::min(660. * s, width() - _geometry.lyrics.left() - 40. * s);
 	const auto h = 112. * s;
-	const auto x = narrow ? (width() - w) / 2. : (width() - 70. * s - w);
+	const auto x = narrow
+		? (width() - w) / 2.
+		: mirrored
+		? _geometry.lyrics.left()
+		: (width() - 70. * s - w);
 	const auto rect = QRectF(x, _geometry.lyrics.top() - 96. * s, w, h);
 	const auto pad = 4.;
 	if (_toastCacheAt != _toast.shownAt || _toastCache.isNull()) {
@@ -2951,7 +3175,7 @@ void LyricsWindow::paintToastContent(QPainter &p, const QRectF &rect) {
 	const auto s = _geometry.unit;
 	const auto t = 10.;
 	const auto h = rect.height();
-	const auto radius = 30. * s;
+	const auto radius = KStyle().glassRadius * s;
 	p.save();
 	auto path = QPainterPath();
 	path.addRoundedRect(rect, radius, radius);
@@ -3278,9 +3502,11 @@ void LyricsWindow::paintLyrics(QPainter &p, std::int64_t position) {
 			const auto pad = (line.sharp.width() / double(ratio) - area.width()) / 2.;
 			const auto at = QPointF(area.left() - pad, y - pad).toPoint();
 			// Only the sung line is sharp; its neighbours sit behind a soft focus as in the reference.
-			const auto blur = (past
-				? std::clamp(0.55 * distance, 0., 1.)
-				: std::clamp(0.45 + (distance - 1) * 0.35, 0., 1.)) * (1. - emphasis);
+			const auto blur = !WhiteSettings::getInstance().musicLyricsBlur()
+				? 0.
+				: (past
+					? std::clamp(0.55 * distance, 0., 1.)
+					: std::clamp(0.45 + (distance - 1) * 0.35, 0., 1.)) * (1. - emphasis);
 			const auto base = opacity * fade * (1. - emphasis);
 			if (_lowQuality) {
 				p.setOpacity(base * (1. - blur * 0.55));
@@ -3380,6 +3606,11 @@ void LyricsWindow::detectTheme() {
 		{ Theme::Love, 1., { "любл", "любов", "люби", "целу", "обним", "скуча", "нежн", "родн", "love", "baby", "babe", "kiss", "darling", "miss" } },
 		{ Theme::Night, 1., { "ночь", "ночью", "ночн", "луна", "луны", "звезд", "спать", "сплю", "усну", "бессонн", "темнот", "night", "moon", "sleep", "insomnia", "midnight" } },
 		{ Theme::Rain, 1., { "дожд", "ливн", "ливен", "слез", "холод", "зима", "зимн", "снег", "туман", "осен", "rain", "tears", "cry", "cold", "winter", "storm", "snow" } },
+		{ Theme::Fire, 1., { "огон", "огня", "горю", "горит", "гореть", "сгора", "пламя", "пламен", "пожар", "взрыв", "дым", "жара", "fire", "burn", "flame", "blaze", "smoke", "heat" } },
+		{ Theme::Sad, 1., { "груст", "печал", "тоск", "одинок", "одиноч", "прощай", "устал", "пусто", "разбит", "плач", "sad", "lonely", "alone", "goodbye", "sorry", "empty", "broken", "sorrow" } },
+		{ Theme::Dark, 1., { "тьма", "тьмы", "тьме", "тьму", "мрак", "смерт", "мертв", "умер", "умру", "демон", "дьявол", "могил", "призрак", "death", "dead", "demon", "devil", "grave", "ghost", "dark", "hell" } },
+		{ Theme::Gold, 1., { "деньг", "денег", "бабки", "бабок", "бабло", "кэш", "золот", "бриллиант", "богат", "миллион", "роскош", "money", "cash", "gold", "diamond", "rich", "racks", "bands" } },
+		{ Theme::Calm, 1., { "море", "моря", "океан", "волн", "небо", "неба", "солнц", "лето", "летн", "рассвет", "закат", "ветер", "тишин", "покой", "ocean", "wave", "summer", "sunset", "sunrise", "breeze", "peace", "calm" } },
 	};
 	auto scores = std::map<Theme, double>();
 	for (const auto &line : _data.lines) {
@@ -3483,6 +3714,13 @@ void LyricsWindow::paintWidget(
 	case Widget::Steps: paintStepsWidget(p, rect, position); break;
 	case Widget::Dots: paintDotsWidget(p, rect, position); break;
 	case Widget::Stopwatch: paintStopwatchWidget(p, rect, position); break;
+	case Widget::Calendar: paintCalendarWidget(p, rect, position); break;
+	case Widget::Wallet: paintWalletWidget(p, rect, position); break;
+	case Widget::Speed: paintSpeedWidget(p, rect, position); break;
+	case Widget::Moon: paintMoonWidget(p, rect, position); break;
+	case Widget::Heat: paintHeatWidget(p, rect, position); break;
+	case Widget::Lock: paintLockWidget(p, rect, position); break;
+	case Widget::Note: paintNoteWidget(p, rect, position); break;
 	case Widget::None: break;
 	}
 }
@@ -3663,7 +3901,7 @@ void LyricsWindow::paintWeatherWidget(QPainter &p, const QRectF &rect, std::int6
 		: (inChorus(position) || pulse(position) > 0.6f);
 	const auto falling = !real || snowy || sky == Weather::Sky::Rain || sky == Weather::Sky::Storm;
 	auto path = QPainterPath();
-	path.addRoundedRect(rect, 30. * s, 30. * s);
+	path.addRoundedRect(rect, KStyle().glassRadius * s, KStyle().glassRadius * s);
 	p.save();
 	p.setClipPath(path);
 	const auto drops = !falling ? 0 : storm ? 28 : 16;
@@ -3997,7 +4235,49 @@ void LyricsWindow::loadCustomCover(const QString &path) {
 void LyricsWindow::updateTone() {
 	// The scene follows the cover that is on screen: a custom karaoke cover wins over the track's.
 	const auto &shown = !_customCover.isNull() ? _customCover : !_art.isNull() ? _art : _blurred;
-	const auto tone = ExtractTone(shown.toImage());
+	const auto &style = KStyle();
+	auto tone = (style.theme >= 2) ? CoverTone() : ExtractTone(shown.toImage());
+	// What the lyrics are about: the scene leans toward this colour.
+	auto mood = QColor();
+	switch (_theme) {
+	case Theme::Health: mood = QColor(200, 30, 50); break;
+	case Theme::Love: mood = QColor(235, 80, 150); break;
+	case Theme::Night: mood = QColor(80, 70, 200); break;
+	case Theme::Rain: mood = QColor(70, 120, 190); break;
+	case Theme::Fire: mood = QColor(240, 100, 40); break;
+	case Theme::Sad: mood = QColor(90, 110, 150); break;
+	case Theme::Dark: mood = QColor(120, 50, 170); break;
+	case Theme::Gold: mood = QColor(225, 170, 50); break;
+	case Theme::Calm: mood = QColor(60, 170, 160); break;
+	case Theme::Default: break;
+	}
+	const auto pair = [&](QColor color) {
+		tone.main = color;
+		tone.second = QColor::fromHsvF(std::fmod(std::max(0., double(color.hsvHueF())) + 0.12, 1.), 0.6, 0.8);
+		tone.mono = (color.hsvSaturationF() < 0.08);
+	};
+	if (style.theme == 3) {
+		pair(style.color.isValid() ? style.color : QColor(110, 80, 220));
+	} else if (style.theme == 2) {
+		if (mood.isValid()) {
+			pair(mood);
+		}
+	} else if (style.theme == 0 && mood.isValid()) {
+		if (!tone.main.isValid()) {
+			pair(mood);
+		} else if (!tone.mono) {
+			tone.main = TowardHue(tone.main, mood, 0.35);
+			tone.second = TowardHue(tone.second, mood, 0.2);
+		}
+	}
+	if (tone.main.isValid() && !tone.mono && style.saturation != 100) {
+		const auto factor = std::clamp(style.saturation, 0, 160) / 100.;
+		const auto scaled = [&](QColor color) {
+			return Shade(color, color.hsvSaturationF() * factor, color.valueF());
+		};
+		tone.main = scaled(tone.main);
+		tone.second = scaled(tone.second);
+	}
 	_tone = tone.main;
 	_toneSecond = tone.second;
 	_toneMono = tone.mono;
@@ -4220,6 +4500,12 @@ void LyricsWindow::updateScene(crl::time now, std::int64_t position) {
 				case kMeaning: showToast(ToastKind::Search, QString::fromUtf8("ПОИСК"), QString::fromUtf8("Ничего не найдено"), u"«"_q + sceneWord().toLower() + QString::fromUtf8("» · 0 результатов")); break;
 				case kMissed: showToast(ToastKind::Phone, QString::fromUtf8("ТЕЛЕФОН"), QString::fromUtf8("99+ пропущенных"), QString::fromUtf8("Все хотят тебя")); break;
 				case kRun: showToast(ToastKind::Health, QString::fromUtf8("ФИТНЕС"), QString::fromUtf8("Пульс 168 уд/мин"), QString::fromUtf8("все в движении")); break;
+				case kDate: showToast(ToastKind::Reminder, Tr("КАЛЕНДАРЬ", "CALENDAR"), sceneTitle(Tr("Событие", "Event")), QLocale().toString(QDate::currentDate(), QLocale::LongFormat)); break;
+				case kMoney: showToast(ToastKind::Message, Tr("КОШЕЛЁК", "WALLET"), Tr("Зачисление", "Money received"), u"+1 000 000"_q); break;
+				case kSpeed: showToast(ToastKind::Map, Tr("КАРТЫ", "MAPS"), Tr("Скорость 180 км/ч", "Speed 110 mph"), Tr("Превышение на трассе", "Over the limit")); break;
+				case kFire: showToast(ToastKind::Health, Tr("ЗДОРОВЬЕ", "HEALTH"), Tr("Температура 39,2°", "Temperature 102.6°"), Tr("Жар. Всё горит.", "Fever. Everything burns.")); break;
+				case kSecret: showToast(ToastKind::Focus, Tr("ЗАМЕТКИ", "NOTES"), Tr("Заметка заблокирована", "Note is locked"), Tr("Нужен Face ID", "Face ID required")); break;
+				case kMoon: showToast(ToastKind::Clock, Tr("НЕБО", "SKY"), Tr("Полнолуние", "Full moon"), Tr("сегодня ночью", "tonight")); break;
 				default: break;
 				}
 			}
@@ -4260,6 +4546,12 @@ void LyricsWindow::updateScene(crl::time now, std::int64_t position) {
 	case kMissed: left = Widget::MissedList; right = Widget::Phone; break;
 	case kRun: left = Widget::Steps; right = Widget::Pulse; break;
 	case kNumber: left = Widget::Dots; right = Widget::Counter; break;
+	case kDate: left = Widget::Calendar; right = Widget::Clock; break;
+	case kMoney: left = Widget::Wallet; right = Widget::Spectrum; break;
+	case kSpeed: left = Widget::Speed; right = Widget::Route; break;
+	case kFire: left = Widget::Heat; right = Widget::Pulse; break;
+	case kSecret: left = Widget::Lock; right = Widget::Note; break;
+	case kMoon: left = Widget::Moon; right = Widget::Sleep; break;
 	default: {
 		auto pools = std::pair<std::vector<Widget>, std::vector<Widget>>();
 		switch (_theme) {
@@ -4275,8 +4567,23 @@ void LyricsWindow::updateScene(crl::time now, std::int64_t position) {
 		case Theme::Rain:
 			pools = { { Widget::Weather, Widget::Spectrum, Widget::Rings }, { Widget::Pulse, Widget::Rhythm, Widget::Clock } };
 			break;
+		case Theme::Fire:
+			pools = { { Widget::Heat, Widget::Pulse, Widget::Spectrum, Widget::Speed }, { Widget::Rhythm, Widget::Stopwatch, Widget::Note, Widget::Counter } };
+			break;
+		case Theme::Sad:
+			pools = { { Widget::Weather, Widget::Rings, Widget::Spectrum }, { Widget::Note, Widget::Clock, Widget::Messages } };
+			break;
+		case Theme::Dark:
+			pools = { { Widget::Moon, Widget::Spectrum, Widget::Radar }, { Widget::Lock, Widget::Clock, Widget::Note } };
+			break;
+		case Theme::Gold:
+			pools = { { Widget::Wallet, Widget::Spectrum, Widget::Rings }, { Widget::Speed, Widget::Rhythm, Widget::Counter } };
+			break;
+		case Theme::Calm:
+			pools = { { Widget::Rings, Widget::Moon, Widget::Spectrum }, { Widget::Sleep, Widget::Note, Widget::Calendar } };
+			break;
 		default:
-			pools = { { Widget::Pulse, Widget::Spectrum, Widget::Rings, Widget::Steps }, { Widget::Clock, Widget::Stopwatch, Widget::ScreenTime, Widget::Rhythm } };
+			pools = { { Widget::Pulse, Widget::Spectrum, Widget::Rings, Widget::Steps }, { Widget::Clock, Widget::Stopwatch, Widget::ScreenTime, Widget::Rhythm, Widget::Note } };
 			break;
 		}
 		if (_weather.ok) {
@@ -4298,8 +4605,9 @@ void LyricsWindow::updateScene(crl::time now, std::int64_t position) {
 		if (pools.second.empty()) {
 			pools.second = { Widget::Rings, Widget::Clock, Widget::Rhythm };
 		}
-		constexpr auto kMinDwell = crl::time(3500);
-		constexpr auto kMaxDwell = crl::time(6500);
+		const auto seconds = std::clamp(KStyle().rotation, 2, 20);
+		const auto kMinDwell = crl::time(seconds * 700);
+		const auto kMaxDwell = crl::time(seconds * 1300);
 		const auto dwell = now - _rotationAt;
 		if (!_rotationAt) {
 			_rotationAt = now;
@@ -4331,6 +4639,44 @@ void LyricsWindow::updateScene(crl::time now, std::int64_t position) {
 	case kSnow: _sceneStatus = QString::fromUtf8("Снегопад"); break;
 	case kNight: _sceneStatus = QString::fromUtf8("Ночь"); break;
 	default: _sceneStatus = QString(); break;
+	}
+	{
+		// The user's choice wins over the scene: hidden groups are replaced, pinned cards stay.
+		const auto &style = KStyle();
+		const auto &list = Widgets();
+		const auto allowed = [&](Widget widget) {
+			for (const auto &info : list) {
+				if (info.id == int(widget)) {
+					return !(style.hiddenGroups & (1 << info.group));
+				}
+			}
+			return true;
+		};
+		const auto replace = [&](Widget widget, Widget other, int shift) {
+			if (allowed(widget)) {
+				return widget;
+			}
+			const auto count = int(list.size());
+			for (auto i = 0; i != count; ++i) {
+				const auto candidate = Widget(list[(i * 7 + shift + _rotationStep) % count].id);
+				if (candidate != other && allowed(candidate)
+					&& (candidate != Widget::Pills || _hasPills)
+					&& (candidate != Widget::Weather || _weather.ok)) {
+					return candidate;
+				}
+			}
+			return Widget::None;
+		};
+		const auto pinned = [&](int id, Widget fallback) {
+			for (const auto &info : list) {
+				if (id && info.id == id) {
+					return Widget(id);
+				}
+			}
+			return fallback;
+		};
+		left = pinned(style.leftWidget, replace(left, right, 0));
+		right = pinned(style.rightWidget, replace(right, left, 3));
 	}
 	if ((left != _leftWidget || right != _rightWidget)
 		&& (!_sceneSwitchAt || now - _sceneSwitchAt >= 3000 || _leftWidget == Widget::None)) {
@@ -6116,6 +6462,324 @@ void LyricsWindow::paintInfinityWidget(QPainter &p, const QRectF &rect, std::int
 	paintWidgetFooter(p, rect, QString::fromUtf8("навсегда"), line.contains(u"young"_q) ? u"forever young"_q : QString::fromUtf8("возраст не меняется"), 22.);
 }
 
+void LyricsWindow::paintCalendarWidget(QPainter &p, const QRectF &rect, std::int64_t position) {
+	const auto s = _geometry.unit;
+	paintGlass(p, rect, position);
+	const auto today = QDate::currentDate();
+	const auto locale = QLocale(Tr("ru", "en"));
+	const auto capital = [](QString text) {
+		if (!text.isEmpty()) {
+			text[0] = text[0].toUpper();
+		}
+		return text;
+	};
+	paintWidgetHeader(
+		p,
+		rect,
+		QString::fromUtf8("▦"),
+		QColor(255, 90, 100),
+		Tr("КАЛЕНДАРЬ", "CALENDAR"),
+		locale.standaloneMonthName(today.month(), QLocale::ShortFormat).toUpper());
+	const auto appear = Smooth(sceneProgress(position, 900));
+	p.setFont(makeFont(84. * s, QFont::Bold));
+	p.setPen(QColor(255, 255, 255, int(255 * appear)));
+	drawText(p, QPointF(rect.left() + 22. * s, rect.top() + (150. + 14. * (1. - appear)) * s), QString::number(today.day()));
+	const auto monday = today.addDays(1 - today.dayOfWeek());
+	const auto cell = (rect.width() - 44. * s) / 7.;
+	for (auto k = 0; k != 7; ++k) {
+		const auto day = monday.addDays(k);
+		const auto center = QPointF(rect.left() + 22. * s + cell * (k + 0.5), rect.top() + 212. * s);
+		const auto current = (day == today);
+		if (current) {
+			p.setPen(Qt::NoPen);
+			p.setBrush(QColor(255, 90, 100));
+			p.drawEllipse(center, 15. * s, 15. * s);
+		}
+		p.setFont(makeFont(13. * s, current ? QFont::Bold : QFont::Normal));
+		p.setPen(QColor(255, 255, 255, current ? 255 : 150));
+		drawText(p, QRectF(center.x() - cell / 2., center.y() - 15. * s, cell, 30. * s), Qt::AlignCenter, QString::number(day.day()));
+		p.setFont(makeFont(10. * s, QFont::DemiBold));
+		p.setPen(QColor(255, 255, 255, 110));
+		drawText(
+			p,
+			QRectF(center.x() - cell / 2., center.y() - 38. * s, cell, 16. * s),
+			Qt::AlignCenter,
+			locale.standaloneDayName(day.dayOfWeek(), QLocale::NarrowFormat).toUpper());
+	}
+	paintWidgetFooter(
+		p,
+		rect,
+		capital(locale.standaloneDayName(today.dayOfWeek())),
+		locale.toString(today, u"d MMMM yyyy"_q),
+		22.);
+}
+
+void LyricsWindow::paintWalletWidget(QPainter &p, const QRectF &rect, std::int64_t position) {
+	const auto s = _geometry.unit;
+	paintGlass(p, rect, position);
+	paintWidgetHeader(p, rect, QString::fromUtf8("◈"), QColor(130, 225, 150), Tr("КОШЕЛЁК", "WALLET"), QString());
+	const auto progress = Smooth(sceneProgress(position, 4000));
+	const auto card = QRectF(rect.left() + 22. * s, rect.top() + 62. * s, rect.width() - 44. * s, 112. * s);
+	const auto base = (_tone.isValid() && !_toneMono) ? _tone : QColor(90, 80, 200);
+	auto fill = QLinearGradient(card.topLeft(), card.bottomRight());
+	fill.setColorAt(0., Shade(base, 0.65, 0.9, 235));
+	fill.setColorAt(1., Shade(base, 0.8, 0.45, 235));
+	p.setPen(QPen(QColor(255, 255, 255, 60), 1.2 * s));
+	p.setBrush(fill);
+	p.drawRoundedRect(card, 18. * s, 18. * s);
+	p.setPen(Qt::NoPen);
+	p.setBrush(QColor(255, 220, 140, 220));
+	p.drawRoundedRect(QRectF(card.left() + 16. * s, card.top() + 18. * s, 34. * s, 26. * s), 6. * s, 6. * s);
+	p.setFont(makeFont(15. * s, QFont::DemiBold));
+	p.setPen(QColor(255, 255, 255, 220));
+	drawText(
+		p,
+		QPointF(card.left() + 16. * s, card.bottom() - 18. * s),
+		QString::fromUtf8("••••  ••••  ••••  ") + QString::number(1000 + int(qHash(_title) % 9000)));
+	// Income bars grow with the balance.
+	const auto bars = 12;
+	const auto step = (rect.width() - 48. * s) / bars;
+	p.setPen(Qt::NoPen);
+	for (auto k = 0; k != bars; ++k) {
+		const auto level = (0.25 + 0.75 * Hash01(k, 3, 11)) * std::clamp(progress * bars - k * 0.6, 0., 1.);
+		const auto height = std::max(2. * s, 44. * s * level);
+		p.setBrush(QColor(130, 225, 150, 90 + int(120 * level)));
+		p.drawRoundedRect(
+			QRectF(rect.left() + 24. * s + step * k, rect.top() + 236. * s - height, step * 0.6, height),
+			step * 0.3,
+			step * 0.3);
+	}
+	const auto amount = QLocale(Tr("ru", "en")).toString(qlonglong(1000000 * progress));
+	paintWidgetFooter(
+		p,
+		rect,
+		u"+"_q + amount + Tr(" ₽", " $"),
+		Tr("зачислено на счёт", "credited to the account"),
+		28.);
+}
+
+void LyricsWindow::paintSpeedWidget(QPainter &p, const QRectF &rect, std::int64_t position) {
+	const auto s = _geometry.unit;
+	paintGlass(p, rect, position);
+	paintWidgetHeader(p, rect, QString::fromUtf8("➤"), QColor(255, 255, 255), Tr("СКОРОСТЬ", "SPEED"), Tr("км/ч", "km/h"));
+	const auto energy = (_analysis && _analysis->ok) ? double(_analysis->energyAt(position)) : 0.5;
+	const auto value = std::clamp(0.25 + 0.6 * energy + 0.15 * pulse(position), 0., 1.)
+		* Smooth(sceneProgress(position, 1200));
+	const auto center = QPointF(rect.center().x(), rect.top() + 172. * s);
+	const auto radius = 96. * s;
+	const auto box = QRectF(center.x() - radius, center.y() - radius, 2. * radius, 2. * radius);
+	p.setBrush(Qt::NoBrush);
+	p.setPen(QPen(QColor(255, 255, 255, 40), 10. * s, Qt::SolidLine, Qt::RoundCap));
+	p.drawArc(box, 210 * 16, -240 * 16);
+	const auto hot = Mix(QColor(255, 255, 255), kRed, std::clamp((value - 0.65) / 0.35, 0., 1.));
+	p.setPen(QPen(hot, 10. * s, Qt::SolidLine, Qt::RoundCap));
+	p.drawArc(box, 210 * 16, int(-240 * 16 * value));
+	for (auto k = 0; k <= 8; ++k) {
+		const auto angle = (210. - 30. * k) * kPi / 180.;
+		const auto dir = QPointF(std::cos(angle), -std::sin(angle));
+		p.setPen(QPen(QColor(255, 255, 255, (k >= 6) ? 220 : 120), 2. * s, Qt::SolidLine, Qt::RoundCap));
+		p.drawLine(center + dir * radius * 0.74, center + dir * radius * 0.82);
+	}
+	const auto angle = (210. - 240. * value) * kPi / 180.;
+	p.setPen(QPen(hot, 3. * s, Qt::SolidLine, Qt::RoundCap));
+	p.drawLine(center, center + QPointF(std::cos(angle), -std::sin(angle)) * radius * 0.66);
+	p.setPen(Qt::NoPen);
+	p.setBrush(QColor(255, 255, 255));
+	p.drawEllipse(center, 5. * s, 5. * s);
+	p.setFont(makeFont(40. * s, QFont::Bold));
+	p.setPen(QColor(255, 255, 255));
+	drawText(
+		p,
+		QRectF(center.x() - radius, center.y() + 14. * s, 2. * radius, 46. * s),
+		Qt::AlignCenter,
+		QString::number(int(std::round(value * 240.))));
+	paintWidgetFooter(p, rect, sceneTitle(Tr("Разгон", "Full throttle")), Tr("в такт треку", "in time with the track"), 20.);
+}
+
+void LyricsWindow::paintMoonWidget(QPainter &p, const QRectF &rect, std::int64_t position) {
+	const auto s = _geometry.unit;
+	paintGlass(p, rect, position);
+	paintWidgetHeader(p, rect, QString::fromUtf8("☾"), QColor(205, 195, 255), Tr("ЛУНА", "MOON"), QString());
+	// Real phase: days since the new moon of 6 January 2000 over the synodic month.
+	const auto days = (QDateTime::currentSecsSinceEpoch() - 947182440) / 86400.;
+	const auto phase = days / 29.530588853 - std::floor(days / 29.530588853);
+	const auto waxing = (phase < 0.5);
+	const auto k = std::cos(2. * kPi * phase);
+	const auto center = QPointF(rect.center().x(), rect.top() + 150. * s);
+	const auto radius = 62. * s;
+	const auto beat = double(pulse(position));
+	auto halo = QRadialGradient(center, radius * (2. + 0.3 * beat));
+	halo.setColorAt(0., QColor(205, 195, 255, 70 + int(50 * beat)));
+	halo.setColorAt(1., QColor(205, 195, 255, 0));
+	p.setPen(Qt::NoPen);
+	p.setBrush(halo);
+	p.drawEllipse(center, radius * 2.3, radius * 2.3);
+	for (auto i = 0; i != 9; ++i) {
+		const auto at = QPointF(
+			rect.left() + (24. + (rect.width() / s - 48.) * Hash01(i, 5, 13)) * s,
+			rect.top() + (64. + 150. * Hash01(i, 6, 13)) * s);
+		const auto twinkle = 0.5 + 0.5 * std::sin(crl::now() / 500. + i * 1.7);
+		p.setBrush(QColor(255, 255, 255, int(150 * twinkle)));
+		p.drawEllipse(at, 1.6 * s, 1.6 * s);
+	}
+	p.setBrush(QColor(40, 40, 60, 210));
+	p.drawEllipse(center, radius, radius);
+	auto lit = QPainterPath();
+	lit.moveTo(center.x(), center.y() - radius);
+	lit.arcTo(QRectF(center.x() - radius, center.y() - radius, 2. * radius, 2. * radius), 90., waxing ? -180. : 180.);
+	const auto half = radius * std::abs(k);
+	if (half > 0.5) {
+		lit.arcTo(QRectF(center.x() - half, center.y() - radius, 2. * half, 2. * radius), 270., ((k > 0.) == waxing) ? 180. : -180.);
+	}
+	lit.closeSubpath();
+	auto surface = QRadialGradient(center - QPointF(radius * 0.3, radius * 0.3), radius * 1.6);
+	surface.setColorAt(0., QColor(255, 255, 250));
+	surface.setColorAt(1., QColor(190, 185, 215));
+	p.setBrush(surface);
+	p.drawPath(lit);
+	static const auto names = std::array<std::pair<const char*, const char*>, 8>{{
+		{ "Новолуние", "New moon" },
+		{ "Растущий серп", "Waxing crescent" },
+		{ "Первая четверть", "First quarter" },
+		{ "Растущая луна", "Waxing gibbous" },
+		{ "Полнолуние", "Full moon" },
+		{ "Убывающая луна", "Waning gibbous" },
+		{ "Последняя четверть", "Last quarter" },
+		{ "Убывающий серп", "Waning crescent" },
+	}};
+	const auto &name = names[int(std::floor(phase * 8. + 0.5)) % 8];
+	paintWidgetFooter(
+		p,
+		rect,
+		Tr(name.first, name.second),
+		Tr("освещённость ", "illumination ") + QString::number(int(std::round((1. - k) * 50.))) + u"%"_q,
+		22.);
+}
+
+void LyricsWindow::paintHeatWidget(QPainter &p, const QRectF &rect, std::int64_t position) {
+	const auto s = _geometry.unit;
+	paintGlass(p, rect, position);
+	paintWidgetHeader(p, rect, QString::fromUtf8("♨"), QColor(255, 150, 70), Tr("ТЕМПЕРАТУРА", "TEMPERATURE"), QString());
+	const auto rise = Smooth(sceneProgress(position, 6000));
+	const auto beat = double(pulse(position));
+	const auto degrees = 36.6 + 3.1 * rise + 0.2 * beat;
+	const auto tube = QRectF(rect.left() + 40. * s, rect.top() + 70. * s, 18. * s, 140. * s);
+	const auto bulb = QPointF(tube.center().x(), tube.bottom() + 12. * s);
+	p.setPen(Qt::NoPen);
+	p.setBrush(QColor(255, 255, 255, 36));
+	p.drawRoundedRect(tube, 9. * s, 9. * s);
+	p.drawEllipse(bulb, 19. * s, 19. * s);
+	const auto level = std::clamp((degrees - 35.) / 6., 0., 1.);
+	const auto mercury = Mix(kOrange, kRed, rise);
+	const auto column = QRectF(
+		tube.left() + 5. * s,
+		tube.bottom() - (tube.height() - 6. * s) * level,
+		tube.width() - 10. * s,
+		(tube.height() - 6. * s) * level + 8. * s);
+	p.setBrush(mercury);
+	p.drawRoundedRect(column, 4. * s, 4. * s);
+	p.drawEllipse(bulb, (13. + 2. * beat) * s, (13. + 2. * beat) * s);
+	for (auto k = 0; k != 6; ++k) {
+		const auto y = tube.top() + 10. * s + (tube.height() - 20. * s) * k / 5.;
+		p.setPen(QPen(QColor(255, 255, 255, 110), 1.4 * s));
+		p.drawLine(QPointF(tube.right() + 6. * s, y), QPointF(tube.right() + ((k % 2) ? 12. : 18.) * s, y));
+	}
+	p.setFont(makeFont(58. * s, QFont::Bold));
+	p.setPen(Mix(QColor(255, 255, 255), mercury, 0.35 * rise));
+	drawText(
+		p,
+		QPointF(rect.left() + 100. * s, rect.top() + 150. * s),
+		QLocale(Tr("ru", "en")).toString(degrees, 'f', 1) + QString::fromUtf8("°"));
+	p.setFont(makeFont(13. * s));
+	p.setPen(QColor(255, 255, 255, 140));
+	drawText(p, QPointF(rect.left() + 102. * s, rect.top() + 178. * s), Tr("норма 36,6°", "normal 36.6°"));
+	paintWidgetFooter(
+		p,
+		rect,
+		sceneTitle((rise > 0.6) ? Tr("Жар", "Fever") : Tr("Нагрев", "Heating up")),
+		Tr("всё горит", "everything burns"),
+		22.);
+}
+
+void LyricsWindow::paintLockWidget(QPainter &p, const QRectF &rect, std::int64_t position) {
+	const auto s = _geometry.unit;
+	paintGlass(p, rect, position);
+	paintWidgetHeader(p, rect, QString::fromUtf8("●"), QColor(255, 214, 90), Tr("ЗАМЕТКИ", "NOTES"), QString());
+	// Four digits are typed, the code is wrong, the lock shakes and the dots clear.
+	const auto cycle = std::fmod(std::max<std::int64_t>(position - _sceneStartMs, 0) / 1000., 4.2);
+	const auto entered = std::min(4, int(cycle / 0.55));
+	const auto wrong = cycle - 2.4;
+	const auto shake = (wrong > 0. && wrong < 0.6) ? std::sin(wrong * 42.) * 7. * s * (1. - wrong / 0.6) : 0.;
+	const auto center = QPointF(rect.center().x() + shake, rect.top() + 150. * s);
+	const auto body = QRectF(center.x() - 44. * s, center.y() - 26. * s, 88. * s, 68. * s);
+	p.setBrush(Qt::NoBrush);
+	p.setPen(QPen(QColor(255, 255, 255, 220), 9. * s, Qt::SolidLine, Qt::FlatCap));
+	p.drawArc(QRectF(center.x() - 26. * s, body.top() - 40. * s, 52. * s, 80. * s), 0, 180 * 16);
+	p.setPen(Qt::NoPen);
+	p.setBrush(QColor(255, 255, 255, 235));
+	p.drawRoundedRect(body, 16. * s, 16. * s);
+	p.setBrush(QColor(30, 30, 36));
+	p.drawEllipse(QPointF(center.x(), body.center().y() - 4. * s), 8. * s, 8. * s);
+	p.drawRoundedRect(QRectF(center.x() - 3. * s, body.center().y(), 6. * s, 16. * s), 3. * s, 3. * s);
+	const auto failed = (wrong > 0.);
+	for (auto k = 0; k != 4; ++k) {
+		const auto dot = QPointF(rect.center().x() + (k - 1.5) * 26. * s + shake, rect.top() + 226. * s);
+		const auto filled = !failed ? (k < entered) : (wrong < 0.6);
+		p.setPen(QPen(failed ? QColor(255, 110, 125) : QColor(255, 255, 255, 200), 1.6 * s));
+		p.setBrush(filled ? QBrush(failed ? QColor(255, 110, 125) : QColor(255, 255, 255)) : QBrush(Qt::NoBrush));
+		p.drawEllipse(dot, 7. * s, 7. * s);
+	}
+	paintWidgetFooter(
+		p,
+		rect,
+		sceneTitle(Tr("Секрет", "Secret")),
+		failed ? Tr("неверный код", "wrong passcode") : Tr("введите код", "enter passcode"),
+		22.);
+}
+
+void LyricsWindow::paintNoteWidget(QPainter &p, const QRectF &rect, std::int64_t position) {
+	const auto s = _geometry.unit;
+	paintGlass(p, rect, position);
+	paintWidgetHeader(
+		p,
+		rect,
+		QString::fromUtf8("✎"),
+		QColor(255, 214, 90),
+		Tr("ЗАМЕТКИ", "NOTES"),
+		QTime::currentTime().toString(u"HH:mm"_q));
+	// The chorus is what gets written down; without analysis the sung line does.
+	auto quote = QString();
+	if (_analysis && !_analysis->chorus.empty()) {
+		quote = chorusLine(_analysis->chorus.front().startMs);
+	}
+	if (quote.isEmpty() && _sceneLine >= 0 && _sceneLine < int(_data.lines.size())) {
+		quote = _data.lines[_sceneLine].text;
+	}
+	if (quote.isEmpty()) {
+		quote = _title;
+	}
+	const auto words = quote.split(QChar(u' '), Qt::SkipEmptyParts);
+	const auto typed = std::min(
+		int(words.size()),
+		1 + int(sceneProgress(position, 300 * std::max(1, int(words.size()))) * words.size()));
+	const auto caret = (crl::now() / 500) % 2;
+	const QString text = QString::fromUtf8("«") + words.mid(0, typed).join(QChar(u' '))
+		+ ((typed < int(words.size())) ? (caret ? u"|"_q : QString()) : QString::fromUtf8("»"));
+	p.setFont(makeFont(21. * s, QFont::DemiBold));
+	p.setPen(QColor(255, 255, 255, 240));
+	drawText(
+		p,
+		QRectF(rect.left() + 24. * s, rect.top() + 66. * s, rect.width() - 48. * s, 170. * s),
+		Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap,
+		text);
+	paintWidgetFooter(
+		p,
+		rect,
+		Tr("Припев", "Chorus"),
+		_artist.isEmpty() ? _title : (_artist + QString::fromUtf8(" — ") + _title),
+		20.);
+}
+
 void LyricsWindow::paintStoppedClockWidget(QPainter &p, const QRectF &rect, std::int64_t position) {
 	const auto s = _geometry.unit;
 	paintGlass(p, rect, position);
@@ -6475,13 +7139,19 @@ void LyricsWindow::renderTranslation(QPainter &p, const LineLayout &line, QPoint
 	auto document = QTextDocument();
 	document.setDefaultFont(_translationFont);
 	document.setDocumentMargin(0.);
-	document.setTextWidth(std::min(_geometry.lyrics.width(), _geometry.nowCard.isEmpty() ? _geometry.lyrics.width() : 640. * s) - 18. * s);
+	const auto centered = KStyle().centered;
+	document.setTextWidth(std::min(_geometry.lyrics.width(), (centered || !_geometry.cards) ? _geometry.lyrics.width() : 640. * s) - 18. * s);
+	if (centered) {
+		auto option = document.defaultTextOption();
+		option.setAlignment(Qt::AlignHCenter);
+		document.setDefaultTextOption(option);
+	}
 	document.setDefaultStyleSheet(u"b { font-weight: 700; }"_q);
 	document.setHtml(line.translationHtml);
 	p.save();
 	p.translate(at);
 	p.setPen(Qt::NoPen);
-	p.setBrush(QColor(color.red(), color.green(), color.blue(), color.alpha() / 2));
+	p.setBrush(QColor(color.red(), color.green(), color.blue(), centered ? 0 : (color.alpha() / 2)));
 	p.drawRoundedRect(QRectF(0., 2. * s, 3. * s, document.size().height() - 4. * s), 1.5 * s, 1.5 * s);
 	p.translate(18. * s, 0.);
 	auto context = QAbstractTextDocumentLayout::PaintContext();
@@ -6603,7 +7273,7 @@ LyricsWindow::Control LyricsWindow::controlAt(QPoint point) const {
 	};
 	if (g.close.contains(at)) {
 		return Control::Close;
-	} else if (const auto pill = pillRect(); pill.contains(at)) {
+	} else if (const auto pill = pillRect(); KStyle().pill && pill.contains(at)) {
 		if (_pillExpand > 0.85) {
 			const auto buttons = pillButtons(pill);
 			if (buttons.previous.contains(at)) {

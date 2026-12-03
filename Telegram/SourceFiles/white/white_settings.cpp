@@ -896,6 +896,8 @@ void WhiteSettings::validate() {
 	validateRange(_wideMultiplier, 0.5, 4.0, defaults._wideMultiplier);
 	validateRange(_avatarCorners, 0, AyuUiSettings::kMaxAvatarCorners, defaults._avatarCorners);
 	validateRange(_typingAnimation, 0, AyuUiSettings::kTypingAnimationMax, defaults._typingAnimation);
+	validateRange(_autocorrectAnimation, 0, AyuUiSettings::kCorrectionAnimationMax, defaults._autocorrectAnimation);
+	validateRange(_liveTranscribeAnimation, 0, AyuUiSettings::kTypingAnimationMax, defaults._liveTranscribeAnimation);
 	validateRange(_cryptoFiatCurrency, 0, 2, defaults._cryptoFiatCurrency);
 	validateRange(_cryptoChartDays, 1, 90, defaults._cryptoChartDays);
 
@@ -1443,6 +1445,101 @@ void WhiteSettings::setTypingAnimation(int val) {
 	save();
 }
 
+void WhiteSettings::setAutocorrectEnabled(bool val) {
+	if (_autocorrectEnabled.current() == val) return;
+	_autocorrectEnabled = val;
+	save();
+}
+
+void WhiteSettings::setFormatPastedCode(bool val) {
+	if (_formatPastedCode.current() == val) return;
+	_formatPastedCode = val;
+	save();
+}
+
+void WhiteSettings::setLiveTranscribeEnabled(bool val) {
+	if (_liveTranscribeEnabled.current() == val) return;
+	_liveTranscribeEnabled = val;
+	save();
+}
+
+void WhiteSettings::setLiveTranscribeLanguage(const QString &val) {
+	if (_liveTranscribeLanguage.current() == val) return;
+	_liveTranscribeLanguage = val;
+	save();
+}
+
+void WhiteSettings::setLiveTranscribeAnimation(int val) {
+	if (_liveTranscribeAnimation.current() == val) return;
+	_liveTranscribeAnimation = val;
+	save();
+}
+
+void WhiteSettings::setDetectCodeLanguage(bool val) {
+	if (_detectCodeLanguage.current() == val) return;
+	_detectCodeLanguage = val;
+	save();
+}
+
+void WhiteSettings::setAutocorrectAnimation(int val) {
+	if (_autocorrectAnimation.current() == val) return;
+	_autocorrectAnimation = val;
+	save();
+}
+
+void WhiteSettings::setAutocorrectAnimateWholeWord(bool val) {
+	if (_autocorrectAnimateWholeWord.current() == val) return;
+	_autocorrectAnimateWholeWord = val;
+	save();
+}
+
+void WhiteSettings::setAutocorrectExceptions(std::vector<QString> val) {
+	if (_autocorrectExceptions.current() == val) return;
+	_autocorrectExceptions = std::move(val);
+	save();
+}
+
+void WhiteSettings::setAutoPunctuation(bool val) {
+	if (_autoPunctuation.current() == val) return;
+	_autoPunctuation = val;
+	save();
+}
+
+void WhiteSettings::setAutoPunctuationCommas(bool val) {
+	if (_autoPunctuationCommas.current() == val) return;
+	_autoPunctuationCommas = val;
+	save();
+}
+
+void WhiteSettings::setAutoPunctuationCapitalize(bool val) {
+	if (_autoPunctuationCapitalize.current() == val) return;
+	_autoPunctuationCapitalize = val;
+	save();
+}
+
+void WhiteSettings::setAutoPunctuationFinalDot(bool val) {
+	if (_autoPunctuationFinalDot.current() == val) return;
+	_autoPunctuationFinalDot = val;
+	save();
+}
+
+void WhiteSettings::setUnlimitedPins(bool val) {
+	if (_unlimitedPins.current() == val) return;
+	_unlimitedPins = val;
+	save();
+}
+
+void WhiteSettings::setLocalPins(
+		const std::string &account,
+		std::vector<uint64> peers) {
+	if (peers.empty()) {
+		_localPins.erase(account);
+	} else {
+		_localPins[account] = std::move(peers);
+	}
+	save();
+}
+
 void WhiteSettings::setSingleCornerRadius(bool val) {
 	if (_singleCornerRadius.current() == val) return;
 	_singleCornerRadius = val;
@@ -1554,6 +1651,12 @@ void WhiteSettings::setMusicIslandCustomBackgroundEnabled(bool val) {
 void WhiteSettings::setMusicWeatherCity(const QString &val) {
 	if (_musicWeatherCity.current() == val) return;
 	_musicWeatherCity = val;
+	save();
+}
+
+void WhiteSettings::setMusicKaraokeStyle(const QString &val) {
+	if (_musicKaraokeStyle.current() == val) return;
+	_musicKaraokeStyle = val;
 	save();
 }
 
@@ -1895,6 +1998,21 @@ void to_json(nlohmann::json &j, const WhiteSettings &s) {
 		{"crashReporting", s._crashReporting.current()},
 		{"avatarCorners", s._avatarCorners.current()},
 		{"typingAnimation", s._typingAnimation.current()},
+		{"autocorrectEnabled", s._autocorrectEnabled.current()},
+		{"formatPastedCode", s._formatPastedCode.current()},
+		{"detectCodeLanguage", s._detectCodeLanguage.current()},
+		{"liveTranscribeEnabled", s._liveTranscribeEnabled.current()},
+		{"liveTranscribeLanguage", s._liveTranscribeLanguage.current()},
+		{"liveTranscribeAnimation", s._liveTranscribeAnimation.current()},
+		{"autocorrectAnimation", s._autocorrectAnimation.current()},
+		{"autocorrectAnimateWholeWord", s._autocorrectAnimateWholeWord.current()},
+		{"autocorrectExceptions", s._autocorrectExceptions.current()},
+		{"autoPunctuation", s._autoPunctuation.current()},
+		{"autoPunctuationCommas", s._autoPunctuationCommas.current()},
+		{"autoPunctuationCapitalize", s._autoPunctuationCapitalize.current()},
+		{"autoPunctuationFinalDot", s._autoPunctuationFinalDot.current()},
+		{"unlimitedPins", s._unlimitedPins.current()},
+		{"localPins", s._localPins},
 		{"singleCornerRadius", s._singleCornerRadius.current()},
 		{"enableAccountProfiles", s._enableAccountProfiles.current()},
 		{"maxAccountProfiles", s._maxAccountProfiles.current()},
@@ -1930,6 +2048,7 @@ void to_json(nlohmann::json &j, const WhiteSettings &s) {
 		{"musicIslandCustomBackgroundPath", s._musicIslandCustomBackgroundPath.current().toStdString()},
 		{"musicKaraokeCoverPath", s._musicKaraokeCoverPath.current().toStdString()},
 		{"musicWeatherCity", s._musicWeatherCity.current().toStdString()},
+		{"musicKaraokeStyle", s._musicKaraokeStyle.current().toStdString()},
 		{"musicIslandCustomBackgroundOpacity", s._musicIslandCustomBackgroundOpacity.current()},
 		{"musicIslandCustomBackgroundBlur", s._musicIslandCustomBackgroundBlur.current()},
 		{"musicIslandCustomBackgroundDim", s._musicIslandCustomBackgroundDim.current()},
@@ -1958,6 +2077,7 @@ void to_json(nlohmann::json &j, const WhiteSettings &s) {
 		{"glassOpacity", s._glassOpacity.current()},
 		{"glassBlur", s._glassBlur.current()},
 		{"glassBlurStrength", s._glassBlurStrength.current()},
+		{"glassPlainBlur", s._glassPlainBlur.current()},
 		{"showGlassToggleInDrawer", s._showGlassToggleInDrawer.current()},
 		{"showCryptoInDrawer", s._showCryptoInDrawer.current()},
 		{"showSendBotInDrawer", s._showSendBotInDrawer.current()},
@@ -2138,6 +2258,21 @@ void from_json(const nlohmann::json &j, WhiteSettings &s) {
 	s._crashReporting = j.value("crashReporting", defaults._crashReporting.current());
 	s._avatarCorners = j.value("avatarCorners", defaults._avatarCorners.current());
 	s._typingAnimation = j.value("typingAnimation", defaults._typingAnimation.current());
+	s._autocorrectEnabled = j.value("autocorrectEnabled", defaults._autocorrectEnabled.current());
+	s._formatPastedCode = j.value("formatPastedCode", defaults._formatPastedCode.current());
+	s._detectCodeLanguage = j.value("detectCodeLanguage", defaults._detectCodeLanguage.current());
+	s._liveTranscribeEnabled = j.value("liveTranscribeEnabled", defaults._liveTranscribeEnabled.current());
+	s._liveTranscribeLanguage = j.value("liveTranscribeLanguage", defaults._liveTranscribeLanguage.current());
+	s._liveTranscribeAnimation = j.value("liveTranscribeAnimation", defaults._liveTranscribeAnimation.current());
+	s._autocorrectAnimation = j.value("autocorrectAnimation", defaults._autocorrectAnimation.current());
+	s._autocorrectAnimateWholeWord = j.value("autocorrectAnimateWholeWord", defaults._autocorrectAnimateWholeWord.current());
+	s._autocorrectExceptions = j.value("autocorrectExceptions", std::vector<QString>{});
+	s._autoPunctuation = j.value("autoPunctuation", defaults._autoPunctuation.current());
+	s._autoPunctuationCommas = j.value("autoPunctuationCommas", defaults._autoPunctuationCommas.current());
+	s._autoPunctuationCapitalize = j.value("autoPunctuationCapitalize", defaults._autoPunctuationCapitalize.current());
+	s._autoPunctuationFinalDot = j.value("autoPunctuationFinalDot", defaults._autoPunctuationFinalDot.current());
+	s._unlimitedPins = j.value("unlimitedPins", defaults._unlimitedPins.current());
+	s._localPins = j.value("localPins", std::map<std::string, std::vector<uint64>>{});
 	s._singleCornerRadius = j.value("singleCornerRadius", defaults._singleCornerRadius.current());
 	s._streamerMode = j.value("streamerMode", defaults._streamerMode.current());
 	s._hideTelegramOnViewOnce = j.value("hideTelegramOnViewOnce", defaults._hideTelegramOnViewOnce.current());
@@ -2194,6 +2329,9 @@ void from_json(const nlohmann::json &j, WhiteSettings &s) {
 	s._musicWeatherCity = QString::fromStdString(j.value(
 		"musicWeatherCity",
 		defaults._musicWeatherCity.current().toStdString()));
+	s._musicKaraokeStyle = QString::fromStdString(j.value(
+		"musicKaraokeStyle",
+		defaults._musicKaraokeStyle.current().toStdString()));
 	s._musicKaraokeCoverPath = QString::fromStdString(j.value(
 		"musicKaraokeCoverPath",
 		defaults._musicKaraokeCoverPath.current().toStdString()));
@@ -2330,6 +2468,9 @@ void from_json(const nlohmann::json &j, WhiteSettings &s) {
 		WhiteFeatures::GlassEffect::kMinOpacity,
 		WhiteFeatures::GlassEffect::kMaxOpacity);
 	s._glassBlur = j.value("glassBlur", defaults._glassBlur.current());
+	s._glassPlainBlur = j.value(
+		"glassPlainBlur",
+		defaults._glassPlainBlur.current());
 	s._glassBlurStrength = std::clamp(
 		j.value("glassBlurStrength", defaults._glassBlurStrength.current()),
 		0,
@@ -2531,6 +2672,13 @@ void WhiteSettings::setGlassBlurStrength(int val) {
 	val = std::clamp(val, 0, 100);
 	if (_glassBlurStrength.current() == val) return;
 	_glassBlurStrength = val;
+	WhiteFeatures::GlassEffect::sync(false);
+	save();
+}
+
+void WhiteSettings::setGlassPlainBlur(bool val) {
+	if (_glassPlainBlur.current() == val) return;
+	_glassPlainBlur = val;
 	WhiteFeatures::GlassEffect::sync(false);
 	save();
 }

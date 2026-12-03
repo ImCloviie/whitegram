@@ -16,6 +16,7 @@
 #include <array>
 #include <deque>
 #include <unordered_map>
+#include <vector>
 
 namespace WhiteUi {
 
@@ -41,6 +42,15 @@ public:
 
 	void toggle(bool shown);
 	[[nodiscard]] bool shown() const;
+
+	// Scene cards the settings can pin or hide: id, names and group.
+	struct WidgetInfo {
+		int id = 0;
+		const char *ru = nullptr;
+		const char *en = nullptr;
+		int group = 0;
+	};
+	[[nodiscard]] static const std::vector<WidgetInfo> &Widgets();
 
 protected:
 	void paintEvent(QPaintEvent *e) override;
@@ -109,6 +119,11 @@ private:
 		Love,
 		Night,
 		Rain,
+		Fire,
+		Sad,
+		Dark,
+		Gold,
+		Calm,
 	};
 
 	enum class Widget {
@@ -148,6 +163,13 @@ private:
 		Steps,
 		Dots,
 		Stopwatch,
+		Calendar,
+		Wallet,
+		Speed,
+		Moon,
+		Heat,
+		Lock,
+		Note,
 	};
 
 	struct LineLayout {
@@ -169,6 +191,8 @@ private:
 
 	struct Geometry {
 		double unit = 1.;
+		bool wide = false;
+		bool cards = false;
 		QRectF close;
 		QRectF pill;
 		QRectF more;
@@ -354,6 +378,14 @@ private:
 	void paintRhythmWidget(QPainter &p, const QRectF &rect, std::int64_t position);
 	void paintRingsWidget(QPainter &p, const QRectF &rect, std::int64_t position);
 	void paintScreenTimeWidget(QPainter &p, const QRectF &rect, std::int64_t position);
+	void paintCalendarWidget(QPainter &p, const QRectF &rect, std::int64_t position);
+	void paintWalletWidget(QPainter &p, const QRectF &rect, std::int64_t position);
+	void paintSpeedWidget(QPainter &p, const QRectF &rect, std::int64_t position);
+	void paintMoonWidget(QPainter &p, const QRectF &rect, std::int64_t position);
+	void paintHeatWidget(QPainter &p, const QRectF &rect, std::int64_t position);
+	void paintLockWidget(QPainter &p, const QRectF &rect, std::int64_t position);
+	void paintNoteWidget(QPainter &p, const QRectF &rect, std::int64_t position);
+	void applyStyle();
 	[[nodiscard]] double sceneProgress(std::int64_t position, std::int64_t span) const;
 	[[nodiscard]] QString sceneWord() const;
 	[[nodiscard]] int pillsTaken(std::int64_t position) const;

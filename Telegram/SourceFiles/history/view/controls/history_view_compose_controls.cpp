@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "white/features/whitegram_e2ee/whitegram_e2ee.h"
 #include "white/features/whitegram_e2ee/whitegram_key_manager.h"
 #include "white/features/whitegram_e2ee/whitegram_view_once_box.h"
+#include "white/features/autocorrect/autocorrect.h"
 #include "lang/lang_keys.h"
 #include "styles/style_boxes.h"
 #include "ui/widgets/fields/password_input.h"
@@ -2229,7 +2230,11 @@ rpl::producer<Api::SendOptions> ComposeControls::scrollToMaxRequests() const {
 rpl::producer<Api::SendOptions> ComposeControls::sendRequests() const {
 	return sendContentRequests(
 		SendRequestType::Text
-	) | rpl::filter([=] {
+	) | rpl::before_next([=] {
+		if (!isEditingMessage()) {
+			WhiteFeatures::Autocorrect::FinishMessage(_field);
+		}
+	}) | rpl::filter([=] {
 		if (!_chosenStarsCount) {
 			return true;
 		}
@@ -4748,6 +4753,13 @@ void ComposeControls::initVoiceRecordBar() {
 		if (_history && _history->draft(draftKey(DraftType::Normal))) {
 			applyDraft();
 		}
+	}, _wrap->lifetime());
+
+	// Whitegram: a click on the live transcription puts its text into the field.
+	_voiceRecordBar->liveTextRequests(
+	) | rpl::on_next([=](const QString &text) {
+		_field->textCursor().insertText(text);
+		_field->setFocus();
 	}, _wrap->lifetime());
 
 	Shortcuts::Requests(

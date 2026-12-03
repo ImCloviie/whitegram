@@ -13,6 +13,7 @@
 #include "white/ui/settings/white_builder.h"
 #include "white/ui/settings/settings_white_utils.h"
 #include "white/ui/settings/settings_main.h"
+#include "white/features/local_pins/local_pins.h"
 #include "settings/settings_builder.h"
 #include "settings/settings_common.h"
 #include "styles/style_white_icons.h"
@@ -445,6 +446,36 @@ void BuildMessageFieldPopups(SectionBuilder &builder, WhiteSectionBuilder &white
 	});
 }
 
+void BuildPinnedChats(SectionBuilder &builder, WhiteSectionBuilder &white) {
+	builder.addSubsectionTitle(trWhitegram(
+		QString::fromUtf8("Список чатов"),
+		QString("Chat list")));
+	white.addToggle({
+		.id = u"whitegram/unlimitedPins"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Без лимита закреплённых чатов"),
+			QString("No pinned chats limit")),
+		.getter = [] { return WhiteFeatures::LocalPins::Enabled(); },
+		.setter = [](bool enabled) {
+			WhiteFeatures::LocalPins::SetEnabled(enabled);
+		},
+		.keywords = {
+			u"pin"_q,
+			u"limit"_q,
+			QString::fromUtf8("закреп"),
+			QString::fromUtf8("лимит"),
+		},
+	});
+	builder.addSkip();
+	builder.addDividerText(trWhitegram(
+		QString::fromUtf8(
+			"Закрепы сверх лимита Telegram хранятся только на этом "
+			"устройстве."),
+		QString(
+			"Pins above the Telegram limit are kept on this device only.")));
+	builder.addSkip();
+}
+
 } // namespace
 
 void BuildAyuChatsContent(SectionBuilder &builder) {
@@ -452,6 +483,7 @@ void BuildAyuChatsContent(SectionBuilder &builder) {
 	const auto previewState = std::make_shared<PreviewState>();
 
 	builder.addSkip();
+	BuildPinnedChats(builder, white);
 	BuildStickersAndEmoji(builder, white);
 	BuildGroupsAndChannels(builder, white);
 	BuildMarks(builder, white, previewState);

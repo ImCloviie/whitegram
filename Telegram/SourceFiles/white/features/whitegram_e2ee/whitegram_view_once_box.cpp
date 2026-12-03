@@ -9,6 +9,8 @@
 #include "white/features/whitegram_e2ee/whitegram_e2ee.h"
 #include "white/features/whitegram_e2ee/whitegram_view_status.h"
 #include "base/event_filter.h"
+#include "core/application.h"
+#include "core/core_screenshot_protection.h"
 #include "base/timer.h"
 #include "mainwindow.h"
 #include "data/data_channel.h"
@@ -288,6 +290,17 @@ void SetupDecryptedContentBox(
 	if (WhiteFeatures::StreamerMode::isStreamerModeActive()) {
 		WhiteFeatures::StreamerMode::hideWidgetWindow(box);
 	}
+	// Lifetime runs callbacks in reverse, so this re-hides after the reason drops.
+	const auto window = box->window();
+	box->lifetime().add([=] {
+		if (WhiteFeatures::StreamerMode::isStreamerModeActive()) {
+			WhiteFeatures::StreamerMode::hideWidgetWindow(window);
+		}
+	});
+	Core::App().screenshotProtection().addContentReason(
+		window,
+		rpl::single(true),
+		box->lifetime());
 
 	const auto peer = item->history()->peer;
 	box->addRow(

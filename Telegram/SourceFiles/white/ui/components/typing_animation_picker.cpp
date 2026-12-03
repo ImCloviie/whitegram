@@ -50,6 +50,13 @@ TypingAnimationPicker::TypingAnimationPicker(QWidget *parent, Args &&args)
 		_started = crl::now();
 		update();
 	}, lifetime());
+	if (args.typo) {
+		std::move(args.typo) | rpl::on_next([=](const QString &typo) {
+			_typo = typo;
+			_started = crl::now();
+			update();
+		}, lifetime());
+	}
 
 	_previewFont = st::semiboldFont->f;
 	_previewFont.setPixelSize(style::ConvertScale(19));
@@ -207,6 +214,10 @@ void TypingAnimationPicker::paintPreview(
 		int index,
 		QRect area,
 		crl::time now) {
+	if (!_typo.isEmpty()) {
+		paintCorrection(p, index, area, now);
+		return;
+	}
 	const auto count = int(_sample.size());
 	if (!count) {
 		return;
@@ -304,6 +315,201 @@ void TypingAnimationPicker::paintPreview(
 				caretHeight),
 			caretWidth / 2.,
 			caretWidth / 2.);
+	}
+}
+
+void TypingAnimationPicker::paintGlyph(
+		QPainter &p,
+		const QString &ch,
+		QPointF position,
+		const AyuUiSettings::TypingAnimationFrame &frame,
+		double opacity,
+		QColor color,
+		int seed,
+		double progress) {
+	opacity *= frame.opacity;
+	if (opacity <= 0.) {
+		return;
+	}
+	const auto metrics = QFontMetricsF(_previewFont);
+	const auto lineHeight = metrics.height();
+	const auto w = metrics.horizontalAdvance(ch);
+	const auto glyphHeight = metrics.ascent() - metrics.descent();
+	const auto center = position + QPointF(w / 2., -glyphHeight / 2.);
+	p.save();
+	p.setOpacity(opacity);
+	if (frame.highlight > 0.) {
+		auto bg = st::windowActiveTextFg->c;
+		bg.setAlphaF(0.25 * frame.highlight);
+		p.fillRect(
+			QRectF(position.x(), position.y() - metrics.ascent(), w, lineHeight),
+			bg);
+	}
+	p.translate(center + QPointF(0., frame.offsetY * lineHeight));
+	if (frame.scale != 1.) {
+		p.scale(frame.scale, frame.scale);
+	}
+	p.translate(-center);
+	const auto shown = frame.scramble
+		? QString(AyuUiSettings::TypingScrambleChar(seed, progress))
+		: ch;
+	const auto x = position.x() + (w - metrics.horizontalAdvance(shown)) / 2.;
+	if (frame.split > 0.) {
+		const auto dx = frame.split * lineHeight;
+		p.setOpacity(opacity * 0.6);
+		p.setPen(QColor(0, 229, 255));
+		p.drawText(QPointF(x - dx, position.y()), shown);
+		p.setPen(QColor(255, 0, 170));
+		p.drawText(QPointF(x + dx, position.y()), shown);
+		p.setOpacity(opacity);
+	}
+	p.setPen(anim::color(color, st::windowActiveTextFg->c, frame.accent));
+	p.drawText(QPointF(x, position.y()), shown);
+	if (frame.strike > 0.) {
+		auto pen = QPen(color);
+		pen.setWidthF(std::max(1., lineHeight / 14.));
+		p.setPen(pen);
+		const auto y = position.y() - glyphHeight / 2.;
+		p.drawLine(
+			QPointF(position.x(), y),
+			QPointF(position.x() + w * frame.strike, y));
+	}
+	p.restore();
+}
+
+void TypingAnimationPicker::paintCorrection(
+		QPainter &p,
+		int index,
+		QRect area,
+		crl::time now) {
+	using namespace AyuUiSettings;
+	constexpr auto kShowTypo = crl::time(1000);
+	const auto &right = _sample;
+	const auto &wrong = _typo;
+	auto prefix = 0;
+	while (prefix < wrong.size()
+		&& prefix < right.size()
+		&& wrong[prefix] == right[prefix]) {
+		++prefix;
+	}
+	auto suffix = 0;
+	while (suffix < wrong.size() - prefix
+		&& suffix < right.size() - prefix
+		&& wrong[wrong.size() - 1 - suffix]
+			== right[right.size() - 1 - suffix]) {
+		++suffix;
+	}
+	const auto wrongCount = int(wrong.size()) - prefix - suffix;
+	const auto rightCount = int(right.size()) - prefix - suffix;
+	const auto mode = CorrectionAnimation(index);
+	const auto timing = ComputeCorrectionTiming(mode, wrongCount);
+	const auto charsDuration = TypingAnimationDuration(timing.chars);
+	const auto ghostsDuration = TypingAnimationDuration(timing.ghosts);
+	const auto animated = std::max(
+		timing.charDelay
+			+ std::max(rightCount - 1, 0) * timing.charStep
+			+ charsDuration,
+		std::max(wrongCount - 1, 0) * timing.ghostStep + ghostsDuration);
+	const auto fadeStart = kShowTypo + animated + kHold;
+	const auto period = fadeStart + kFadeOut + kPause;
+	const auto local = (now - _started) % period;
+	const auto wordOpacity = (local <= fadeStart)
+		? 1.
+		: std::max(1. - float64(local - fadeStart) / kFadeOut, 0.);
+	if (wordOpacity <= 0.) {
+		return;
+	}
+	const auto metrics = QFontMetricsF(_previewFont);
+	const auto left = area.x()
+		+ (area.width() - metrics.horizontalAdvance(right)) / 2.;
+	const auto glyphHeight = metrics.ascent() - metrics.descent();
+	const auto baseline = area.y() + (area.height() + glyphHeight) / 2.;
+	const auto text = st::windowFg->c;
+	const auto error = st::attentionButtonFg->c;
+	const auto at = [&](const QString &word, int i) {
+		return QPointF(
+			left + metrics.horizontalAdvance(word.left(i)),
+			baseline);
+	};
+	const auto still = AyuUiSettings::TypingAnimationFrame();
+	p.setFont(_previewFont);
+	const auto since = local - kShowTypo;
+	if (since < 0) {
+		for (auto i = 0; i != int(wrong.size()); ++i) {
+			const auto typo = (i >= prefix && i < prefix + wrongCount);
+			paintGlyph(
+				p,
+				wrong.mid(i, 1),
+				at(wrong, i),
+				still,
+				wordOpacity,
+				typo ? error : text,
+				i,
+				1.);
+		}
+		auto pen = QPen(error);
+		pen.setWidthF(style::ConvertScale(1.5));
+		p.setPen(pen);
+		const auto y = baseline + metrics.descent() + style::ConvertScale(2);
+		const auto x1 = at(wrong, 0).x();
+		const auto x2 = at(wrong, wrong.size()).x();
+		auto wave = QPainterPath(QPointF(x1, y));
+		const auto step = style::ConvertScale(3.);
+		for (auto x = x1, up = 1.; x < x2; x += step, up = -up) {
+			wave.lineTo(std::min(x + step, x2), y + up * step / 2.);
+		}
+		p.setOpacity(wordOpacity);
+		p.setBrush(Qt::NoBrush);
+		p.drawPath(wave);
+		p.setOpacity(1.);
+		return;
+	}
+	for (auto i = 0; i != int(right.size()); ++i) {
+		const auto fixed = (i >= prefix && i < prefix + rightCount);
+		if (!fixed || timing.chars == TypingAnimation::Off) {
+			paintGlyph(
+				p,
+				right.mid(i, 1),
+				at(right, i),
+				still,
+				wordOpacity,
+				text,
+				i,
+				1.);
+			continue;
+		}
+		const auto j = i - prefix;
+		const auto progress = float64(
+			since - timing.charDelay - j * timing.charStep) / charsDuration;
+		paintGlyph(
+			p,
+			right.mid(i, 1),
+			at(right, i),
+			ComputeTypingAnimationFrame(timing.chars, progress),
+			wordOpacity,
+			text,
+			i * 31,
+			progress);
+	}
+	if (timing.ghosts == TypingAnimation::Off) {
+		return;
+	}
+	for (auto j = 0; j != wrongCount; ++j) {
+		const auto delay = timing.ghostStep
+			* (timing.ghostsFromEnd ? (wrongCount - 1 - j) : j);
+		const auto ghost = since - delay;
+		const auto progress = (ghost <= 0)
+			? 1.
+			: (1. - float64(ghost) / ghostsDuration);
+		paintGlyph(
+			p,
+			wrong.mid(prefix + j, 1),
+			at(wrong, prefix + j),
+			ComputeTypingAnimationFrame(timing.ghosts, progress),
+			wordOpacity,
+			error,
+			j * 17,
+			progress);
 	}
 }
 

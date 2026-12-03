@@ -82,6 +82,16 @@ PercentSlider::PercentSlider(QWidget *parent, PercentSliderArgs &&args)
 		[=](int value) {
 			setValue(value, false);
 		});
+	if (args.value) {
+		std::move(
+			args.value
+		) | rpl::filter([=](int value) {
+			// Our own change comes back too and must not fight the drag.
+			return (std::clamp(value, _min, _max) != _value);
+		}) | rpl::on_next([=](int value) {
+			setValue(value, true);
+		}, lifetime());
+	}
 }
 
 int PercentSlider::titleHeight() const {

@@ -333,6 +333,18 @@ set(ayugram_files
         white/features/whitegram_crypto.h
         white/features/whitegram_crypto_charts.cpp
         white/features/whitegram_crypto_charts.h
+        white/features/autocorrect/autocorrect.cpp
+        white/features/autocorrect/autocorrect.h
+        white/features/code_paste/code_detect.cpp
+        white/features/code_paste/code_detect.h
+        white/features/code_paste/code_paste.cpp
+        white/features/code_paste/code_paste.h
+        white/features/local_pins/local_pins.cpp
+        white/features/local_pins/local_pins.h
+        white/features/live_transcribe/live_transcribe.cpp
+        white/features/live_transcribe/live_transcribe.h
+        white/features/live_transcribe/live_transcribe_bubble.cpp
+        white/features/live_transcribe/live_transcribe_bubble.h
         white/features/connection_bypass/connection_bypass.cpp
         white/features/connection_bypass/connection_bypass.h
         white/features/connection_bypass/bypass_hosts.cpp
@@ -345,6 +357,8 @@ set(ayugram_files
         white/features/self_destruct/self_destruct.h
         white/features/self_destruct/self_destruct_box.cpp
         white/features/self_destruct/self_destruct_box.h
+        white/features/music/karaoke_style.cpp
+        white/features/music/karaoke_style.h
         white/features/music/music_service.cpp
         white/features/music/music_service.h
         white/features/whitegram_backend/whitegram_backend.cpp
@@ -3282,6 +3296,43 @@ if (CMAKE_GENERATOR STREQUAL Xcode)
     set(bundle_identifier_plist "$(PRODUCT_BUNDLE_IDENTIFIER)")
 else()
     set(bundle_identifier_plist ${bundle_identifier})
+endif()
+
+# Whitegram: tinyasr speech recognition for live transcription (see white/features/live_transcribe), built by cargo.
+find_program(WG_CARGO cargo)
+if (WG_CARGO AND EXISTS ${third_party_loc}/tinyasr/Cargo.toml)
+    set(wg_tinyasr_out ${CMAKE_BINARY_DIR}/tinyasr)
+    if (WIN32)
+        set(wg_tinyasr_lib ${wg_tinyasr_out}/release/tinyasr.lib)
+        set(wg_tinyasr_env "RUSTFLAGS=-C target-feature=+crt-static")
+    else()
+        set(wg_tinyasr_lib ${wg_tinyasr_out}/release/libtinyasr.a)
+        set(wg_tinyasr_env "WG_TINYASR=1")
+    endif()
+    file(GLOB wg_tinyasr_sources ${third_party_loc}/tinyasr/src/*.rs)
+    add_custom_command(
+        OUTPUT ${wg_tinyasr_lib}
+        COMMAND ${CMAKE_COMMAND} -E env ${wg_tinyasr_env}
+            ${WG_CARGO} build --release --features c-api
+            --manifest-path ${third_party_loc}/tinyasr/Cargo.toml
+            --target-dir ${wg_tinyasr_out}
+        DEPENDS ${third_party_loc}/tinyasr/Cargo.toml ${wg_tinyasr_sources}
+        COMMENT "Building tinyasr"
+        VERBATIM
+    )
+    add_custom_target(wg_tinyasr_build DEPENDS ${wg_tinyasr_lib})
+    add_dependencies(Telegram wg_tinyasr_build)
+    target_compile_definitions(Telegram PRIVATE WG_TINYASR)
+    target_include_directories(Telegram PRIVATE ${third_party_loc}/tinyasr/include)
+    target_link_libraries(Telegram PRIVATE ${wg_tinyasr_lib})
+    if (WIN32)
+        target_link_libraries(Telegram PRIVATE ntdll userenv ws2_32)
+        # tdesktop_rust and tinyasr each bring a std with rust_eh_personality, an unused stub on MSVC.
+        target_link_options(Telegram PRIVATE /FORCE:MULTIPLE)
+    endif()
+    message(STATUS "Whitegram: live transcription with tinyasr")
+else()
+    message(STATUS "Whitegram: cargo or tinyasr sources not found, live transcription disabled")
 endif()
 
 # Whitegram: embedded Python plugin engine (see white/features/whitegram_plugins).

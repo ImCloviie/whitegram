@@ -6326,26 +6326,26 @@ bool OverlayWidget::contentNeedsScreenshotProtection() const {
 }
 
 void OverlayWidget::refreshScreenshotProtection() {
-	_screenshotProtected = contentNeedsScreenshotProtection();
+	const auto media = _message ? _message->media() : nullptr;
+	const auto isViewOnce = _message && (_message->isTtlCoveredMedia() || (media && media->ttlSeconds() > 0));
+	// View-once media is kept out of screenshots and recordings while shown.
+	_screenshotProtected = isViewOnce || contentNeedsScreenshotProtection();
 	Platform::SetWindowScreenshotProtection(
 		_window,
 		_screenshotProtected);
 
-	const auto media = _message ? _message->media() : nullptr;
-	const auto isViewOnce = _message && (_message->isTtlCoveredMedia() || (media && media->ttlSeconds() > 0));
 	if (isViewOnce) {
 		if (!_viewOnceGuard) {
 			_viewOnceGuard = std::make_unique<WhiteFeatures::StreamerMode::ScopedViewOnceGuard>(
 				WhiteFeatures::StreamerMode::RequireViewOnceGuard());
 		}
-		if (WhiteFeatures::StreamerMode::isStreamerModeActive()) {
-			WhiteFeatures::StreamerMode::hideWidgetWindow(_window);
-		}
 	} else {
 		_viewOnceGuard = nullptr;
-		if (!WhiteFeatures::StreamerMode::isStreamerModeActive()) {
-			WhiteFeatures::StreamerMode::showWidgetWindow(_window);
-		}
+	}
+	if (WhiteFeatures::StreamerMode::isStreamerModeActive()) {
+		WhiteFeatures::StreamerMode::hideWidgetWindow(_window);
+	} else if (!_screenshotProtected) {
+		WhiteFeatures::StreamerMode::showWidgetWindow(_window);
 	}
 }
 

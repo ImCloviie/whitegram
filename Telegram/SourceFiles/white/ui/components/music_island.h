@@ -167,7 +167,7 @@ private:
 	[[nodiscard]] const style::icon &volumeIcon() const;
 
 	void paintShadow(QPainter &p, const Layout &layout) const;
-	void paintBackground(QPainter &p, const Layout &layout) const;
+	void paintBackground(QPainter &p, const Layout &layout);
 	void paintCoverArt(QPainter &p, const Layout &layout) const;
 	void paintTexts(QPainter &p, const Layout &layout, float64 expand) const;
 	void paintControls(QPainter &p, const Layout &layout, float64 opacity) const;

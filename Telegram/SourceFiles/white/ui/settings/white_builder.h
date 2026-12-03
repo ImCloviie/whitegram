@@ -28,6 +28,8 @@ public:
 		IconDescriptor icon;
 		QStringList keywords;
 		rpl::producer<bool> shown;
+		// Optional: the toggle follows a value changed elsewhere (a preset).
+		rpl::producer<bool> toggled;
 	};
 	Ui::SettingsButton *addSettingToggle(SettingToggleArgs &&args);
 
@@ -40,6 +42,7 @@ public:
 		IconDescriptor icon;
 		QStringList keywords;
 		rpl::producer<bool> shown;
+		rpl::producer<bool> toggled;
 	};
 	Ui::SettingsButton *addToggle(ToggleArgs &&args);
 

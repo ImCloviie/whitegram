@@ -1,6 +1,7 @@
 // This file is part of Whitegram for Desktop.
 #pragma once
 
+#include "ayu/ayu_ui_settings.h"
 #include "ui/rp_widget.h"
 #include "ui/effects/animations.h"
 
@@ -9,6 +10,8 @@ public:
 	struct Args {
 		std::vector<rpl::producer<QString>> names;
 		rpl::producer<QString> sample;
+		// Non-empty switches the previews to CorrectionAnimation of typo.
+		rpl::producer<QString> typo;
 		int current = 0;
 		Fn<void(int)> chosen;
 	};
@@ -31,9 +34,20 @@ private:
 	void setHovered(int index);
 	void paintCard(QPainter &p, int index, crl::time now);
 	void paintPreview(QPainter &p, int index, QRect area, crl::time now);
+	void paintCorrection(QPainter &p, int index, QRect area, crl::time now);
+	void paintGlyph(
+		QPainter &p,
+		const QString &ch,
+		QPointF position,
+		const AyuUiSettings::TypingAnimationFrame &frame,
+		double opacity,
+		QColor color,
+		int seed,
+		double progress);
 
 	std::vector<QString> _names;
 	QString _sample;
+	QString _typo;
 	Fn<void(int)> _chosen;
 	int _selected = 0;
 	int _previous = -1;

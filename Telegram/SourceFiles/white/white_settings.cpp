@@ -31,6 +31,7 @@
 #include <fstream>
 #include <QApplication>
 #include <QFile>
+#include <QSaveFile>
 #include <QTime>
 #include <QDate>
 #include <QDateTime>
@@ -38,6 +39,7 @@
 #include "base/random.h"
 
 #include <QCryptographicHash>
+#include <QtNetwork/QPasswordDigestor>
 
 using json = nlohmann::json;
 
@@ -722,12 +724,15 @@ void WhiteSettings::load() {
 void WhiteSettings::save() {
 	auto &settings = getInstance();
 	json p = settings;
+	const auto text = p.dump(4);
 
-	std::ofstream file;
-	file.open(getSettingsPath());
-	file << p.dump(4);
-	file.flush();
-	file.close();
+	// A rewrite in place cut by a crash reads as default settings: locks and privacy switches reset.
+	// WHY: load() opens this narrow path through the process code page, so save must too.
+	QSaveFile file(QString::fromLocal8Bit(getSettingsPath()));
+	if (file.open(QIODevice::WriteOnly)) {
+		file.write(text.data(), qint64(text.size()));
+		file.commit();
+	}
 }
 
 void WhiteSettings::reset() {
@@ -2917,13 +2922,39 @@ constexpr std::array<int, 6> kSelfDestructLockoutSeconds = {
 	return QString::number(base::RandomValue<uint64>(), 16);
 }
 
-[[nodiscard]] QString HashSelfDestructPassword(
+// "p2:" hashes are PBKDF2; old single SHA-256 ones still match and are replaced on the next entry.
+constexpr auto kSelfDestructStrongHashPrefix = "p2:";
+constexpr auto kSelfDestructPbkdf2Iterations = 150000;
+
+[[nodiscard]] QString LegacySelfDestructHash(
 		const QString &salt,
 		const QString &password) {
 	const auto bytes = QCryptographicHash::hash(
 		(salt + password).toUtf8(),
 		QCryptographicHash::Sha256);
 	return QString::fromLatin1(bytes.toHex());
+}
+
+[[nodiscard]] QString HashSelfDestructPassword(
+		const QString &salt,
+		const QString &password) {
+	const auto key = QPasswordDigestor::deriveKeyPbkdf2(
+		QCryptographicHash::Sha256,
+		password.toUtf8(),
+		salt.toUtf8(),
+		kSelfDestructPbkdf2Iterations,
+		32);
+	return QString::fromLatin1(kSelfDestructStrongHashPrefix)
+		+ QString::fromLatin1(key.toHex());
+}
+
+[[nodiscard]] bool MatchSelfDestructPassword(
+		const QString &salt,
+		const QString &hash,
+		const QString &password) {
+	return hash.startsWith(QLatin1String(kSelfDestructStrongHashPrefix))
+		? (HashSelfDestructPassword(salt, password) == hash)
+		: (LegacySelfDestructHash(salt, password) == hash);
 }
 
 } // namespace
@@ -2946,8 +2977,10 @@ bool WhiteSettings::checkSelfDestructPassword(const QString &password) const {
 	if (!hasSelfDestructPassword()) {
 		return false;
 	}
-	return HashSelfDestructPassword(_selfDestructSalt, password)
-		== _selfDestructHash;
+	return MatchSelfDestructPassword(
+		_selfDestructSalt,
+		_selfDestructHash,
+		password);
 }
 
 void WhiteSettings::setSelfDestructPassword(const QString &password) {
@@ -2986,8 +3019,10 @@ bool WhiteSettings::checkTotalDestructPassword(const QString &password) const {
 	if (!hasTotalDestructPassword()) {
 		return false;
 	}
-	return HashSelfDestructPassword(_totalDestructSalt, password)
-		== _totalDestructHash;
+	return MatchSelfDestructPassword(
+		_totalDestructSalt,
+		_totalDestructHash,
+		password);
 }
 
 void WhiteSettings::setTotalDestructPassword(const QString &password) {

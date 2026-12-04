@@ -2,6 +2,7 @@
 
 #include "white/white_settings.h"
 #include "white/features/self_destruct/self_destruct_box.h"
+#include "white/features/whitegram_e2ee/whitegram_e2ee.h"
 #include "base/platform/base_platform_file_utilities.h"
 #include "base/random.h"
 #include "base/timer.h"
@@ -349,6 +350,9 @@ void RunImmediateCleanup() {
 	}
 }
 
+// "v2:" values are PBKDF2 + AES-GCM; old XOR ones are read and replaced on the next password entry.
+constexpr auto kStrongCloudPasswordPrefix = "v2:";
+
 [[nodiscard]] QByteArray DeriveEncryptionKey(const QString &password) {
 	return QCryptographicHash::hash(
 		(u"whitegram_total_sd_key_"_q + password).toUtf8(),
@@ -363,6 +367,23 @@ void RunImmediateCleanup() {
 		result[i] = data[i] ^ key[i % key.size()];
 	}
 	return result;
+}
+
+void UpgradeTotalDestructCloudPasswords(const QString &password) {
+	auto &settings = WhiteSettings::getInstance();
+	const auto prefix = QLatin1String(kStrongCloudPasswordPrefix);
+	const auto stored = settings.totalDestructCloudPasswords();
+	for (const auto &[userId, encrypted] : stored) {
+		if (encrypted.isEmpty() || encrypted.startsWith(prefix)) {
+			continue;
+		}
+		const auto upgraded = EncryptCloudPassword(
+			DecryptCloudPassword(encrypted, password),
+			password);
+		if (!upgraded.isEmpty()) {
+			settings.setTotalDestructCloudPassword(userId, upgraded);
+		}
+	}
 }
 
 [[nodiscard]] bool IsRussian() {
@@ -457,8 +478,8 @@ PasswordVerifyResult VerifyPassword(const QString &password) {
 				u"Wrong password. Attempts left: %1"_q.arg(left)),
 		};
 	}
-	settings.resetSelfDestructPasswordLockout();
-	settings.save();
+	// Stores the hash in the current scheme (old installs keep a fast one), resets the lockout, saves.
+	settings.setSelfDestructPassword(password);
 	return {
 		.status = PasswordVerifyStatus::Success,
 	};
@@ -536,8 +557,9 @@ PasswordVerifyResult VerifyTotalDestructPassword(const QString &password) {
 				u"Wrong password. Attempts left: %1"_q.arg(left)),
 		};
 	}
-	settings.resetTotalDestructPasswordLockout();
-	settings.save();
+	// Stores the hash in the current scheme (old installs keep a fast one), resets the lockout, saves.
+	settings.setTotalDestructPassword(password);
+	UpgradeTotalDestructCloudPasswords(password);
 	return {
 		.status = PasswordVerifyStatus::Success,
 	};
@@ -731,15 +753,33 @@ void ExecuteTotalDestruct(const QString &totalDestructPassword) {
 QString EncryptCloudPassword(
 		const QString &cloudPassword,
 		const QString &keyPassword) {
-	const auto key = DeriveEncryptionKey(keyPassword);
-	const auto data = cloudPassword.toUtf8();
-	const auto encrypted = XorBytes(data, key);
-	return QString::fromLatin1(encrypted.toBase64());
+	// shortcut: reuses the passcode message packet (PBKDF2 + AES-GCM), a format of its own needs a packer.
+	const auto packet = Whitegram::E2EE::ExtractPayloadBytes(
+		Whitegram::E2EE::EncryptWithPasscode(
+			cloudPassword,
+			0,
+			0,
+			0,
+			keyPassword));
+	if (!packet) {
+		return QString();
+	}
+	return QString::fromLatin1(kStrongCloudPasswordPrefix)
+		+ QString::fromLatin1(packet->toBase64(
+			QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
 }
 
 QString DecryptCloudPassword(
 		const QString &encrypted,
 		const QString &keyPassword) {
+	const auto prefix = QLatin1String(kStrongCloudPasswordPrefix);
+	if (encrypted.startsWith(prefix)) {
+		const auto content = Whitegram::E2EE::DecryptWithPasscode(
+			QString::fromLatin1(Whitegram::E2EE::kPasscodePrefix)
+				+ encrypted.mid(prefix.size()),
+			keyPassword);
+		return content ? content->text : QString();
+	}
 	const auto key = DeriveEncryptionKey(keyPassword);
 	const auto data = QByteArray::fromBase64(encrypted.toLatin1());
 	const auto decrypted = XorBytes(data, key);

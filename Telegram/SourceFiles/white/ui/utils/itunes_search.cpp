@@ -11,6 +11,7 @@
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QMutex>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QTimer>
 #include <QtCore/QUrlQuery>
@@ -30,6 +31,12 @@ struct CacheEntry
 QCache<QString, CacheEntry> &cache() {
 	static QCache<QString, CacheEntry> c(50);
 	return c;
+}
+
+// FetchCover runs on pool threads, the cache itself is not thread-safe.
+QMutex &cacheMutex() {
+	static QMutex mutex;
+	return mutex;
 }
 
 QString translitSafe(const QString &s) {
@@ -719,8 +726,11 @@ QPixmap FetchCover(const QString &performer, const QString &title, int sizeHintP
 	if (perf.isEmpty() && titl.isEmpty()) return {};
 
 	const auto key = perf + QString::fromUtf8(" - ") + titl;
-	if (auto *entry = cache().object(key)) {
-		return entry->pix;
+	{
+		const auto lock = QMutexLocker(&cacheMutex());
+		if (auto *entry = cache().object(key)) {
+			return entry->pix;
+		}
 	}
 
 	const auto url = buildItunesUrl(perf, titl);
@@ -743,6 +753,7 @@ QPixmap FetchCover(const QString &performer, const QString &title, int sizeHintP
 	QPixmap pix = QPixmap::fromImage(img);
 
 	auto *stored = new CacheEntry{pix};
+	const auto lock = QMutexLocker(&cacheMutex());
 	cache().insert(key, stored);
 	return pix;
 }

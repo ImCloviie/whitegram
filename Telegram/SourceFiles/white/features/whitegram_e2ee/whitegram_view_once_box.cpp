@@ -281,6 +281,7 @@ void SetupDecryptedContentBox(
 		const QString &payload) {
 	const auto ttl = content.ttl;
 	const auto isOut = item->out();
+	const auto itemId = item->fullId();
 	const auto hash = PacketHash(payload);
 
 	box->setWidth(st::boxWideWidth);
@@ -332,7 +333,10 @@ void SetupDecryptedContentBox(
 		state->finished = true;
 		state->timer.cancel();
 		const auto destroy = [=] {
-			RevokeOnce(item);
+			// The message may be destroyed while the box is open, deleted by the other side.
+			if (const auto current = session->data().message(itemId)) {
+				RevokeOnce(current);
+			}
 		};
 		if (animated) {
 			status->set(u"Сообщение исчезает…"_q, -1., false);
@@ -444,6 +448,7 @@ void ShowViewOnceBox(
 		rawText = item->originalText().text;
 	}
 	const auto myPrivKey = GetOrGenerateIdentityKeyPair().privateKey;
+	const auto itemId = item->fullId();
 
 	auto decrypted = item->out()
 		? GetLocalSentMessageById(item->fullId())
@@ -501,14 +506,17 @@ void ShowViewOnceBox(
 			box->addButton(rpl::single(u"Расшифровать"_q), [=]() mutable {
 				const auto pass = field->text();
 				const auto res = DecryptWithPasscode(rawText, pass);
-				if (res.has_value()) {
+				// The message may be destroyed while the box waits for the password.
+				const auto current = session->data().message(itemId);
+				if (!current) {
 					box->closeBox();
-					auto copyItem = item;
+				} else if (res.has_value()) {
+					box->closeBox();
 					controller->show(Box([=](not_null<Ui::GenericBox*> innerBox) {
 						SetupDecryptedContentBox(
 							innerBox,
 							session,
-							copyItem,
+							current,
 							*res,
 							rawText);
 					}));

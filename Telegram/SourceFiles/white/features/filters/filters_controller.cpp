@@ -25,6 +25,9 @@
 
 namespace FiltersController {
 
+// In steps of the ICU match engine, about a millisecond each.
+constexpr auto kMatchTimeLimit = int32_t(200);
+
 std::unordered_set<long long> showingFilteredMessages;
 
 bool filterBlocked(const not_null<HistoryItem*> item) {
@@ -61,7 +64,12 @@ std::optional<bool> isFiltered(
 			return false;
 		}
 
-		const auto match = matcher->find();
+		// A pattern that backtracks without end on a crafted message must not hang the app.
+		matcher->setTimeLimit(kMatchTimeLimit, status);
+		const auto match = matcher->find(status);
+		if (U_FAILURE(status)) {
+			return false;
+		}
 		const auto reversed = pattern.reversed;
 
 		if ((!reversed && match) || (reversed && !match)) {

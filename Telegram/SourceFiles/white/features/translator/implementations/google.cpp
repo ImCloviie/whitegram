@@ -14,6 +14,7 @@
 #include <QtCore/QJsonObject>
 #include <QtCore/QJsonValue>
 #include <QtCore/QPointer>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QStringList>
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
@@ -30,8 +31,14 @@ constexpr auto kGoogleContentType = "application/json+protobuf";
 constexpr auto kGoogleDefaultApiKey = "AIzaSyATBXajvzQLTDHEQbcpq0Ihe0vWDHmO520";
 
 QString decodeHtmlEntities(const QString &text) {
+	// Only <br> stays a tag: for other markup QTextDocument opens the files it names.
+	static const auto kNotBreak = QRegularExpression(
+		QStringLiteral("<(?!br\\s*/?>)"),
+		QRegularExpression::CaseInsensitiveOption);
+	auto safe = text;
+	safe.replace(kNotBreak, QStringLiteral("&lt;"));
 	QTextDocument doc;
-	doc.setHtml(text);
+	doc.setHtml(safe);
 	return doc.toPlainText();
 }
 

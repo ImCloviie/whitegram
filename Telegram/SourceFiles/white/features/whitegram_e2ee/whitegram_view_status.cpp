@@ -10,6 +10,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "white/features/whitegram_e2ee/whitegram_e2ee.h"
 #include "apiwrap.h"
 #include "base/timer.h"
+#include "data/data_histories.h"
+#include "data/data_session.h"
 #include "history/history.h"
 #include "history/history_item.h"
 #include "main/main_session.h"
@@ -202,16 +204,12 @@ rpl::producer<QString> ViewStatusUpdates() {
 }
 
 void RevokeOnce(not_null<HistoryItem*> item) {
-	if (!Get().revoked.emplace(item->fullId()).second) {
+	const auto id = item->fullId();
+	if (!Get().revoked.emplace(id).second) {
 		return;
 	}
-	if (item->isRegular()) {
-		item->history()->session().api().request(MTPmessages_DeleteMessages(
-			MTP_flags(MTPmessages_DeleteMessages::Flag::f_revoke),
-			MTP_vector<MTPint>(1, MTP_int(item->id.bare))
-		)).send();
-	}
-	item->destroy();
+	// The request depends on the chat type: a channel id sent as a private one deletes another message.
+	item->history()->owner().histories().deleteMessages({ id }, true);
 }
 
 } // namespace Whitegram::E2EE

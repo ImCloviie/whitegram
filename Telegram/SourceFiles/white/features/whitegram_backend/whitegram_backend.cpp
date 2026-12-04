@@ -875,6 +875,7 @@ void DownloadBackgroundFile(
 		QNetworkRequest::RedirectPolicyAttribute,
 		QNetworkRequest::NoLessSafeRedirectPolicy);
 	request.setTransferTimeout(kBackendDownloadTimeout);
+	ApplyTlsPinning(request);
 	const auto reply = Service::Instance().accessManager().get(request);
 	ExpectedDownloads()[{ userId, zone }] = ExpectedDownload{
 		.number = download,
@@ -1219,6 +1220,7 @@ void SendFetch(uint64 userId, bool replay) {
 		QNetworkRequest::RedirectPolicyAttribute,
 		QNetworkRequest::NoLessSafeRedirectPolicy);
 	request.setTransferTimeout(kBackendRequestTimeout);
+	ApplyTlsPinning(request);
 	const auto number = ++sending.sent;
 	++sending.running;
 	const auto reply = Service::Instance().accessManager().get(request);

@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/section_widget.h"
 
+#include "white/features/eye_background/eye_background.h"
 #include "white/features/glass_effect/glass_effect.h"
 
 #include "mainwidget.h"
@@ -397,6 +398,18 @@ void SectionWidget::PaintBackground(
 		clip = clip.translated(0, -fromy);
 	}
 	const auto fill = QSize(widget->width(), fillHeight);
+	// Previews in boxes keep the wallpaper: only sections get the eye.
+	using namespace WhiteFeatures;
+	const auto section = dynamic_cast<AbstractSectionWidget*>(widget.get());
+	// On glass the window paints the eye under every panel.
+	const auto eye = !section
+		? false
+		: (GlassEffect::BackgroundOpacity() < 1.)
+		? EyeBackground::Enabled()
+		: EyeBackground::Paint(p, widget, fill, fromy, clip);
+	if (eye) {
+		return;
+	}
 	PaintBackground(p, theme, fill, clip, paused);
 }
 

@@ -12,6 +12,7 @@
 #include "white/white_worker.h"
 #include "white/features/connection_bypass/connection_bypass.h"
 #include "white/features/tg_ws_proxy/tg_ws_proxy.h"
+#include "white/features/eye_background/eye_background.h"
 #include "white/features/glass_effect/glass_effect.h"
 #include "white/features/streamer_mode/streamer_mode.h"
 #include "white/features/whitegram_backend/whitegram_backend.h"
@@ -2092,6 +2093,12 @@ void to_json(nlohmann::json &j, const WhiteSettings &s) {
 		{"glassBlurStrength", s._glassBlurStrength.current()},
 		{"glassPlainBlur", s._glassPlainBlur.current()},
 		{"showGlassToggleInDrawer", s._showGlassToggleInDrawer.current()},
+		{"eyeBackground", s._eyeBackground.current()},
+		{"eyeGlitchKey", s._eyeGlitchKey.current()},
+		{"eyeBlinkKey", s._eyeBlinkKey.current()},
+		{"eyeBlinkOnClick", s._eyeBlinkOnClick.current()},
+		{"eyeGlitchOnClick", s._eyeGlitchOnClick.current()},
+		{"eyePupilOnClick", s._eyePupilOnClick.current()},
 		{"showCryptoInDrawer", s._showCryptoInDrawer.current()},
 		{"showSendBotInDrawer", s._showSendBotInDrawer.current()},
 		{"showBTC", s._showBTC.current()},
@@ -2496,6 +2503,26 @@ void from_json(const nlohmann::json &j, WhiteSettings &s) {
 	s._showGlassToggleInDrawer = j.value(
 		"showGlassToggleInDrawer",
 		defaults._showGlassToggleInDrawer.current());
+	s._eyeBackground = j.value(
+		"eyeBackground",
+		defaults._eyeBackground.current());
+	s._eyeGlitchKey = std::clamp(
+		j.value("eyeGlitchKey", defaults._eyeGlitchKey.current()),
+		0,
+		255);
+	s._eyeBlinkKey = std::clamp(
+		j.value("eyeBlinkKey", defaults._eyeBlinkKey.current()),
+		0,
+		255);
+	s._eyeBlinkOnClick = j.value(
+		"eyeBlinkOnClick",
+		defaults._eyeBlinkOnClick.current());
+	s._eyeGlitchOnClick = j.value(
+		"eyeGlitchOnClick",
+		defaults._eyeGlitchOnClick.current());
+	s._eyePupilOnClick = j.value(
+		"eyePupilOnClick",
+		defaults._eyePupilOnClick.current());
 
 	s._showCryptoInDrawer = j.value(
 		"showCryptoInDrawer",
@@ -2704,6 +2731,43 @@ void WhiteSettings::setGlassPlainBlur(bool val) {
 void WhiteSettings::setShowGlassToggleInDrawer(bool val) {
 	if (_showGlassToggleInDrawer.current() == val) return;
 	_showGlassToggleInDrawer = val;
+	save();
+}
+
+void WhiteSettings::setEyeBackground(bool val) {
+	if (_eyeBackground.current() == val) return;
+	_eyeBackground = val;
+	WhiteFeatures::EyeBackground::Sync();
+	save();
+}
+
+void WhiteSettings::setEyeGlitchKey(int val) {
+	if (_eyeGlitchKey.current() == val) return;
+	_eyeGlitchKey = val;
+	save();
+}
+
+void WhiteSettings::setEyeBlinkKey(int val) {
+	if (_eyeBlinkKey.current() == val) return;
+	_eyeBlinkKey = val;
+	save();
+}
+
+void WhiteSettings::setEyeBlinkOnClick(bool val) {
+	if (_eyeBlinkOnClick.current() == val) return;
+	_eyeBlinkOnClick = val;
+	save();
+}
+
+void WhiteSettings::setEyeGlitchOnClick(bool val) {
+	if (_eyeGlitchOnClick.current() == val) return;
+	_eyeGlitchOnClick = val;
+	save();
+}
+
+void WhiteSettings::setEyePupilOnClick(bool val) {
+	if (_eyePupilOnClick.current() == val) return;
+	_eyePupilOnClick = val;
 	save();
 }
 

@@ -17,6 +17,7 @@
 #include "white/features/tg_ws_proxy/tg_ws_proxy.h"
 #include "white/ui/whitegram_startup_animation.h"
 #include "ui/widgets/checkbox.h"
+#include "white/features/eye_background/eye_background.h"
 #include "white/features/glass_effect/glass_effect.h"
 #include "white/features/live_transcribe/live_transcribe.h"
 #include "white/features/self_destruct/self_destruct.h"
@@ -104,6 +105,8 @@
 
 #include "core/application.h"
 #include "core/file_utilities.h"
+
+#include <QtGui/QKeyEvent>
 
 namespace Settings {
 
@@ -2926,6 +2929,139 @@ const auto kWhitegramAppearanceMeta = BuildHelper({
 				"turn it off if it does.")));
 		builder.addSkip();
 	}
+
+	builder.addSubsectionTitle(trWhitegram(
+		QString::fromUtf8("Фон окна"),
+		QString("Window background")));
+	white.addSettingToggle({
+		.id = u"whitegram/eyeBackground"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("ASCII-глаз"),
+			QString("ASCII eye")),
+		.getter = &WhiteSettings::eyeBackground,
+		.setter = &WhiteSettings::setEyeBackground,
+		.icon = { &st::menuIconShowInChat },
+		.keywords = {
+			u"eye"_q,
+			u"ascii"_q,
+			u"background"_q,
+			QString::fromUtf8("глаз"),
+			QString::fromUtf8("фон"),
+		},
+		.toggled = WhiteSettings::getInstance().eyeBackgroundValue(),
+	});
+	builder.scope([&] {
+	white.addSettingToggle({
+		.id = u"whitegram/eyeBlinkOnClick"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Левый клик: моргание"),
+			QString("Left click: blink")),
+		.getter = &WhiteSettings::eyeBlinkOnClick,
+		.setter = &WhiteSettings::setEyeBlinkOnClick,
+		.icon = { &st::menuIconShowInChat },
+	});
+	white.addSettingToggle({
+		.id = u"whitegram/eyeGlitchOnClick"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Левый клик: глитч"),
+			QString("Left click: glitch")),
+		.getter = &WhiteSettings::eyeGlitchOnClick,
+		.setter = &WhiteSettings::setEyeGlitchOnClick,
+		.icon = { &st::menuIconShowInChat },
+	});
+	white.addSettingToggle({
+		.id = u"whitegram/eyePupilOnClick"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Левый клик: сужение зрачка"),
+			QString("Left click: narrow the pupil")),
+		.getter = &WhiteSettings::eyePupilOnClick,
+		.setter = &WhiteSettings::setEyePupilOnClick,
+		.icon = { &st::menuIconShowInChat },
+	});
+	const auto addEyeKey = [&](
+			QString id,
+			QString ru,
+			QString en,
+			rpl::producer<int> value,
+			void (WhiteSettings::*setter)(int)) {
+		const auto set = [=](int key) {
+			(WhiteSettings::getInstance().*setter)(key);
+		};
+		const auto controller = builder.controller();
+		builder.addButton({
+			.id = id,
+			.title = trWhitegram(ru, en),
+			.st = &st::settingsButtonNoIcon,
+			.label = std::move(value) | rpl::map([](int key) {
+				const auto name = WhiteFeatures::EyeBackground::KeyName(key);
+				return name.isEmpty() ? QString::fromUtf8("—") : name;
+			}),
+			.onClick = [=] {
+				if (!controller) {
+					return;
+				}
+				controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+					box->setTitle(trWhitegram(ru, en));
+					box->addRow(object_ptr<Ui::FlatLabel>(
+						box,
+						trWhitegram(
+							QString::fromUtf8("Нажмите клавишу."),
+							QString("Press a key.")),
+						st::boxLabel));
+					box->setFocusPolicy(Qt::StrongFocus);
+					box->setFocusCallback([=] { box->setFocus(); });
+					box->events(
+					) | rpl::on_next([=](not_null<QEvent*> e) {
+						if (e->type() != QEvent::KeyPress) {
+							return;
+						}
+						const auto event = static_cast<QKeyEvent*>(e.get());
+						const auto key = int(event->nativeVirtualKey());
+						const auto escape = (event->key() == Qt::Key_Escape);
+						if (key > 0 && key < 256 && !escape) {
+							set(key);
+							box->closeBox();
+						}
+					}, box->lifetime());
+					box->addButton(tr::lng_cancel(), [=] { box->closeBox(); });
+					box->addLeftButton(
+						trWhitegram(
+							QString::fromUtf8("Без клавиши"),
+							QString("No key")),
+						[=] { set(0); box->closeBox(); });
+				}));
+			},
+		});
+	};
+	addEyeKey(
+		u"whitegram/eyeGlitchKey"_q,
+		QString::fromUtf8("Клавиша глитча"),
+		QString("Glitch key"),
+		WhiteSettings::getInstance().eyeGlitchKeyValue(),
+		&WhiteSettings::setEyeGlitchKey);
+	addEyeKey(
+		u"whitegram/eyeBlinkKey"_q,
+		QString::fromUtf8("Клавиша моргания"),
+		QString("Blink key"),
+		WhiteSettings::getInstance().eyeBlinkKeyValue(),
+		&WhiteSettings::setEyeBlinkKey);
+	}, WhiteSettings::getInstance().eyeBackgroundValue());
+	builder.addDividerText(trWhitegram(
+		QString::fromUtf8(
+			"Клавиши и клик срабатывают, даже когда Whitegram "
+			"не в фокусе, пока его окно видно. "
+			"Глаз из символов следит за курсором, даже когда "
+			"курсор вне окна Whitegram. С эффектом стекла он "
+			"заменяет фон всего окна, без него — только обои "
+			"чата."),
+		QString(
+			"The keys and the click work even while Whitegram is "
+			"not focused, as long as its window is visible. "
+			"An eye made of characters follows the cursor even "
+			"outside of the Whitegram window. With the glass "
+			"effect it replaces the backdrop of the whole "
+			"window, without it only the chat wallpaper.")));
+	builder.addSkip();
 
 	builder.addSubsectionTitle(trWhitegram(
 		QString::fromUtf8("Боковое меню"),

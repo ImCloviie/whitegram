@@ -296,6 +296,15 @@ void PaintNoCover(QPainter &p, const QRectF &rect, const QColor &color) {
 		: std::clamp(int(base::SafeRound(1000. * pixel / usable)), 0, 1000);
 }
 
+// WHY: a windowed karaoke hides the island only while Telegram is behind.
+[[nodiscard]] bool KaraokeCovers(
+		const LyricsWindow *lyrics,
+		not_null<const QWidget*> island) {
+	return lyrics
+		&& lyrics->shown()
+		&& (!lyrics->isWindow() || !island->window()->isActiveWindow());
+}
+
 } // namespace
 
 MusicIsland::MusicIsland(
@@ -308,7 +317,7 @@ MusicIsland::MusicIsland(
 	hide();
 
 	_liveAnimation.init([=](crl::time now) {
-		if (_lyricsWindow && _lyricsWindow->shown()) {
+		if (KaraokeCovers(_lyricsWindow.data(), this)) {
 			return _shown;
 		}
 		// WHY: the island is translucent, so each repaint also repaints the chat under it.
@@ -704,15 +713,17 @@ void MusicIsland::updateExpanded() {
 }
 
 void MusicIsland::updatePosition() {
-	if (_drag) {
-		update();
-		return;
-	}
 	const auto inner = islandSize(expandProgress());
 	const auto shadow = st::musicIslandShadow;
 	const auto outer = ScaledSize(QSize(
 		inner.width() + 2 * shadow,
 		inner.height() + 2 * shadow));
+	if (_drag) {
+		// WHY: the drag owns the position, the size still follows expansion.
+		resize(outer);
+		update();
+		return;
+	}
 	auto position = freeTopLeft(outer);
 	if (const auto parent = parentWidget()) {
 		// Keep the whole island (including its shadow padding) inside the
@@ -2467,7 +2478,12 @@ void MusicIsland::mouseReleaseEvent(QMouseEvent *e) {
 
 void MusicIsland::enterEventHook(QEnterEvent *e) {
 	_keepExpandedAfterSeek = false;
-	updateHovered(e->pos());
+	if (partAt(e->pos()) != Part::None) {
+		updateHovered(e->pos());
+	} else {
+		// WHY: the shadow is no part, the poll's wider zone decides there.
+		pollHover();
+	}
 	return RpWidget::enterEventHook(e);
 }
 
@@ -2975,7 +2991,7 @@ void MusicIsland::paintLyrics(
 
 void MusicIsland::pollHover() {
 	if (!_shown || _seeking || _volumeDragging || _drag || _menu
-		|| (_lyricsWindow && _lyricsWindow->shown())) {
+		|| KaraokeCovers(_lyricsWindow.data(), this)) {
 		return;
 	}
 	// A periodic pointer check with hysteresis. Native enter events can be
@@ -2983,7 +2999,8 @@ void MusicIsland::pollHover() {
 	// which used to make "expand on hover" look broken (only a click would
 	// expand it). The generous trail margin while hovered keeps the expanded
 	// state from flapping at the edges.
-	const auto point = mapFromGlobal(QCursor::pos());
+	// WHY: layout rects are unscaled, the widget follows the size setting.
+	const auto point = QPointF(mapFromGlobal(QCursor::pos())) / IslandScale();
 	const auto progress = expandProgress();
 	const auto collapsed = computeLayout(0.).island.marginsAdded(
 		QMarginsF(10., 8., 10., 8.));

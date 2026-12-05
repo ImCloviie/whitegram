@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/dialogs_widget.h"
 
+#include "white/features/eye_background/eye_background.h"
 #include "white/features/glass_effect/glass_effect.h"
 
 #include "base/call_delayed.h"
@@ -4580,7 +4581,11 @@ void Widget::closeChildList(anim::type animated) {
 				// The snapshots already contain the chat list. Replace the live
 				// list underneath instead of blending a second copy over it.
 				p.setCompositionMode(QPainter::CompositionMode_Source);
-				p.fillRect(_hideChildListCanvas->rect(), Qt::transparent);
+				const auto canvas = _hideChildListCanvas.get();
+				using namespace WhiteFeatures::EyeBackground;
+				if (!PaintBehind(p, canvas, canvas->rect())) {
+					p.fillRect(canvas->rect(), Qt::transparent);
+				}
 				p.setCompositionMode(QPainter::CompositionMode_SourceOver);
 			}
 			animation->paintContents(p);

@@ -2,6 +2,7 @@
 // Copyright @Radolyn, 2026
 #include "white/features/glass_effect/glass_effect.h"
 
+#include "white/features/eye_background/eye_background.h"
 #include "white/white_settings.h"
 #include "white/ui/settings/settings_white_utils.h"
 #include "base/algorithm.h"
@@ -313,13 +314,11 @@ protected:
 	bool eventFilter(QObject *object, QEvent *event) override {
 		const auto type = event->type();
 		if (type == QEvent::Paint && _applied && object->isWidgetType()) {
+			const auto widget = static_cast<QWidget*>(object);
+			const auto paint = static_cast<QPaintEvent*>(event);
 			if (IsMainWindow(object)) {
 				// Layered windows let clicks through fully transparent pixels.
-				const auto window = static_cast<QWidget*>(object);
-				auto p = QPainter(window);
-				p.fillRect(
-					static_cast<QPaintEvent*>(event)->rect(),
-					windowFilm());
+				paintWindow(widget, paint->rect());
 			} else if (const auto layer = dynamic_cast<Ui::LayerWidget*>(
 					static_cast<QWidget*>(object))) {
 				// Every layer (box, profile, side menu) gets the same glass.
@@ -327,6 +326,8 @@ protected:
 				p.setClipRegion(static_cast<QPaintEvent*>(event)->region());
 				const auto radius = (layer->x() <= 0) ? 0 : st::boxRadius;
 				PaintLayerBackdrop(p, layer, radius);
+			} else {
+				paintUnderOpaque(widget, paint->rect());
 			}
 			return false;
 		}
@@ -402,6 +403,33 @@ private:
 			tint,
 			settings.glassBlurStrength(),
 			settings.glassPlainBlur());
+	}
+
+	// WHY: Qt paints no window, and so no eye, under an opaque child.
+	void paintUnderOpaque(not_null<QWidget*> widget, QRect clip) {
+		if (!widget->testAttribute(Qt::WA_OpaquePaintEvent)
+			|| !EyeBackground::Enabled()
+			|| !IsMainWindow(widget->window())) {
+			return;
+		}
+		// A layer lies on its blurred snapshot, not on the window.
+		auto parent = widget->parentWidget();
+		for (; parent; parent = parent->parentWidget()) {
+			if (dynamic_cast<Ui::LayerWidget*>(parent)) {
+				return;
+			}
+		}
+		auto p = QPainter(widget);
+		EyeBackground::PaintBehind(p, widget, clip, true);
+	}
+
+	void paintWindow(not_null<QWidget*> window, QRect clip) {
+		const auto size = window->size();
+		auto p = QPainter(window);
+		// The eye is opaque: it replaces the blurred desktop.
+		if (!EyeBackground::Paint(p, window, size, 0, clip)) {
+			p.fillRect(clip, windowFilm());
+		}
 	}
 
 	[[nodiscard]] QColor windowFilm() const {
@@ -571,7 +599,10 @@ public:
 		p.setClipPath(path, Qt::IntersectClip);
 		// WHY: a translucent snapshot must replace the sharp text, not cover it.
 		p.setCompositionMode(QPainter::CompositionMode_Source);
-		p.fillRect(area, Qt::transparent);
+		// Until the snapshot is grabbed the live eye fills the layer.
+		if (!EyeBackground::PaintBehind(p, _layer, area)) {
+			p.fillRect(area, Qt::transparent);
+		}
 		if (!_blurred.isNull()) {
 			p.setRenderHint(QPainter::SmoothPixmapTransform);
 			p.drawImage(
@@ -634,6 +665,10 @@ private:
 		full.fill(Qt::transparent);
 		{
 			auto p = QPainter(&full);
+			// The window paints the eye: a child render lacks it.
+			p.translate(-area.topLeft());
+			EyeBackground::PaintBehind(p, host, area);
+			p.translate(area.topLeft());
 			if (_withHostPaint) {
 				// The chat wallpaper is painted by the host itself.
 				host->render(&p, QPoint(), QRegion(area), {});
@@ -690,15 +725,24 @@ private:
 };
 
 // Without blur a dense film replaces the content under a layer.
-void PaintSolidBackdrop(QPainter &p, QRect area, int radius) {
+void PaintSolidBackdrop(
+		QPainter &p,
+		not_null<QWidget*> widget,
+		QRect area,
+		int radius) {
 	auto tint = st::boxBg->c;
 	tint.setAlpha(kSolidTintAlpha);
 	auto hq = PainterHighQualityEnabler(p);
 	p.save();
+	auto path = QPainterPath();
+	path.addRoundedRect(QRectF(area), radius, radius);
+	p.setClipPath(path, Qt::IntersectClip);
 	p.setCompositionMode(QPainter::CompositionMode_Source);
-	p.setPen(Qt::NoPen);
-	p.setBrush(tint);
-	p.drawRoundedRect(area, radius, radius);
+	// The film lies over the eye where it replaces the desktop.
+	if (EyeBackground::PaintBehind(p, widget, area)) {
+		p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+	}
+	p.fillRect(area, tint);
 	p.restore();
 }
 
@@ -727,7 +771,7 @@ void PaintLayerBackdrop(QPainter &p, QWidget *layer, int radius) {
 	if (!layer || !instance || instance->backgroundOpacity() >= 1.) {
 		return;
 	} else if (!instance->layerBlurActive()) {
-		PaintSolidBackdrop(p, layer->rect(), radius);
+		PaintSolidBackdrop(p, layer, layer->rect(), radius);
 		return;
 	}
 	const auto found = layer->findChild<QObject*>(
@@ -754,7 +798,7 @@ void PaintPopupBackdrop(
 	if (!popup || !instance || instance->backgroundOpacity() >= 1.) {
 		return;
 	} else if (!instance->layerBlurActive()) {
-		PaintSolidBackdrop(p, area, radius);
+		PaintSolidBackdrop(p, popup, area, radius);
 		return;
 	}
 	const auto found = popup->findChild<QObject*>(

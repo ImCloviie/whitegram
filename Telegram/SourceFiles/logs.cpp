@@ -14,6 +14,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mtproto/facade.h"
 #include "platform/platform_specific.h"
 
+#include <QtCore/QThread>
+
 namespace {
 
 constexpr auto kLogPartMinutes = 15;
@@ -174,7 +176,11 @@ private:
 				const auto targetName = _logsFilePath(type, postfix);
 
 				auto target = QFile(targetName);
-				if (target.exists() && !target.remove()) {
+				// WHY: a quitting instance drops the single-instance socket before it lets log.txt go.
+				for (auto tries = 0; target.exists() && !target.remove() && tries != 50; ++tries) {
+					QThread::msleep(100);
+				}
+				if (target.exists()) {
 					LOG(("Could not delete '%1' file to start new logging: %2").arg(targetName, target.errorString()));
 					return false;
 				}

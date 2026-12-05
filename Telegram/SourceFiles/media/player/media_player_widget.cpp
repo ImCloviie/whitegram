@@ -36,6 +36,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/shadow.h"
 #include "ui/wrap/fade_wrap.h"
 #include "window/window_session_controller.h"
+#include "white/features/eye_background/eye_background.h"
 #include "white/features/glass_effect/glass_effect.h"
 
 #include "styles/style_media_player.h"
@@ -296,7 +297,11 @@ void Widget::setupRightControls() {
 			// Glass: the bar under us is already filled with the translucent
 			// color, so replace the title pixels instead of a second layer.
 			if (!fill.isEmpty()) {
-				p.setCompositionMode(QPainter::CompositionMode_Source);
+				using namespace WhiteFeatures::EyeBackground;
+				// The film lies over the eye where it replaces the desktop.
+				if (!PaintBehind(p, raw, fill)) {
+					p.setCompositionMode(QPainter::CompositionMode_Source);
+				}
 				p.fillRect(fill, st::mediaPlayerBg);
 			}
 			return;

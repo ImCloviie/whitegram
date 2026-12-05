@@ -1955,8 +1955,10 @@ void LyricsWindow::tick(crl::time now) {
 	}
 
 	const auto chorus = inChorus(current);
-	const auto alarmed = alarm();
-	if (alarmed && !_wasAlarm && _playing) {
+	// WHY: the pulse hovers around the threshold, so leaving the alarm needs a margin.
+	const auto alarmed = _wasAlarm ? (_heart >= kAlarmHeart - 8.) : alarm();
+	if (alarmed && !_wasAlarm && _playing && now - _alarmToastAt > 60000) {
+		_alarmToastAt = now;
 		showToast(
 			ToastKind::Health,
 			QString::fromUtf8("ЗДОРОВЬЕ"),

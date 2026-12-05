@@ -290,6 +290,8 @@ set(ayugram_files
         white/libs/sqlite/sqlite3.c
         white/libs/sqlite/sqlite3.h
         white/libs/sqlite/sqlite_orm.h
+        white/features/eye_background/eye_background.cpp
+        white/features/eye_background/eye_background.h
         white/features/glass_effect/glass_effect.cpp
         white/features/glass_effect/glass_effect.h
         white/features/streamer_mode/platform/linux/streamer_mode_linux.cpp

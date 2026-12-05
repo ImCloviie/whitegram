@@ -503,6 +503,7 @@ private:
 	std::array<Widget, 2> _widgetFrameKind = { Widget::None, Widget::None };
 	crl::time _widgetRefreshFrame = 0;
 	crl::time _themeToastAt = 0;
+	crl::time _alarmToastAt = 0;
 	int _lastPillsTaken = -1;
 	std::vector<int> _lineCategory;
 	std::vector<int> _lineMoods;

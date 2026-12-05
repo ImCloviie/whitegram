@@ -1514,6 +1514,33 @@ public:
   [[nodiscard]] bool showGlassToggleInDrawer() const {
     return _showGlassToggleInDrawer.current();
   }
+  [[nodiscard]] bool eyeBackground() const {
+    return _eyeBackground.current();
+  }
+  [[nodiscard]] rpl::producer<bool> eyeBackgroundValue() const {
+    return _eyeBackground.value();
+  }
+  [[nodiscard]] int eyeGlitchKey() const {
+    return _eyeGlitchKey.current();
+  }
+  [[nodiscard]] rpl::producer<int> eyeGlitchKeyValue() const {
+    return _eyeGlitchKey.value();
+  }
+  [[nodiscard]] int eyeBlinkKey() const {
+    return _eyeBlinkKey.current();
+  }
+  [[nodiscard]] rpl::producer<int> eyeBlinkKeyValue() const {
+    return _eyeBlinkKey.value();
+  }
+  [[nodiscard]] bool eyeBlinkOnClick() const {
+    return _eyeBlinkOnClick.current();
+  }
+  [[nodiscard]] bool eyeGlitchOnClick() const {
+    return _eyeGlitchOnClick.current();
+  }
+  [[nodiscard]] bool eyePupilOnClick() const {
+    return _eyePupilOnClick.current();
+  }
 
   [[nodiscard]] bool showCryptoInDrawer() const {
     return _showCryptoInDrawer.current();
@@ -1568,6 +1595,12 @@ public:
   void setGlassBlurStrength(int val);
   void setGlassPlainBlur(bool val);
   void setShowGlassToggleInDrawer(bool val);
+  void setEyeBackground(bool val);
+  void setEyeGlitchKey(int val);
+  void setEyeBlinkKey(int val);
+  void setEyeBlinkOnClick(bool val);
+  void setEyeGlitchOnClick(bool val);
+  void setEyePupilOnClick(bool val);
 
   void setShowCryptoInDrawer(bool val);
   void setShowSendBotInDrawer(bool val);
@@ -1956,6 +1989,14 @@ private:
   // Windows 11: plain DWM blur instead of acrylic, lighter and without noise.
   rpl::variable<bool> _glassPlainBlur = false;
   rpl::variable<bool> _showGlassToggleInDrawer = false;
+  // Chat background: an ASCII eye that follows the cursor.
+  rpl::variable<bool> _eyeBackground = false;
+  // Windows virtual keys, 0 is none; defaults are G and Space.
+  rpl::variable<int> _eyeGlitchKey = 0x47;
+  rpl::variable<int> _eyeBlinkKey = 0x20;
+  rpl::variable<bool> _eyeBlinkOnClick = true;
+  rpl::variable<bool> _eyeGlitchOnClick = true;
+  rpl::variable<bool> _eyePupilOnClick = true;
 
   rpl::variable<bool> _showCryptoInDrawer = true;
   rpl::variable<bool> _showSendBotInDrawer = false;

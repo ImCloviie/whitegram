@@ -1592,6 +1592,18 @@ void WhiteSettings::setMusicIslandEnabled(bool val) {
 	save();
 }
 
+void WhiteSettings::setMusicYtDlpEnabled(bool val) {
+	if (_musicYtDlpEnabled.current() == val) return;
+	_musicYtDlpEnabled = val;
+	save();
+}
+
+void WhiteSettings::setMusicYtDlpProxy(const QString &val) {
+	if (_musicYtDlpProxy.current() == val) return;
+	_musicYtDlpProxy = val;
+	save();
+}
+
 void WhiteSettings::setMusicIslandPosition(int val) {
 	if (_musicIslandPosition.current() == val) return;
 	_musicIslandPosition = val;
@@ -2048,6 +2060,8 @@ void to_json(nlohmann::json &j, const WhiteSettings &s) {
 		{"hidePhoneNumber", s._hidePhoneNumber.current()},
 		{"phoneRevealMode", s._phoneRevealMode.current()},
 		{"musicIslandEnabled", s._musicIslandEnabled.current()},
+		{"musicYtDlpEnabled", s._musicYtDlpEnabled.current()},
+		{"musicYtDlpProxy", s._musicYtDlpProxy.current().toStdString()},
 		{"musicIslandPosition", s._musicIslandPosition.current()},
 		{"musicIslandHideTopBar", s._musicIslandHideTopBar.current()},
 		{"musicIslandExpandMode", s._musicIslandExpandMode.current()},
@@ -2099,6 +2113,9 @@ void to_json(nlohmann::json &j, const WhiteSettings &s) {
 		{"eyeBlinkOnClick", s._eyeBlinkOnClick.current()},
 		{"eyeGlitchOnClick", s._eyeGlitchOnClick.current()},
 		{"eyePupilOnClick", s._eyePupilOnClick.current()},
+		{"eyeViolet", s._eyeViolet.current()},
+		{"eyeMusic", s._eyeMusic.current()},
+		{"eyeMusicSystem", s._eyeMusicSystem.current()},
 		{"showCryptoInDrawer", s._showCryptoInDrawer.current()},
 		{"showSendBotInDrawer", s._showSendBotInDrawer.current()},
 		{"showBTC", s._showBTC.current()},
@@ -2306,6 +2323,12 @@ void from_json(const nlohmann::json &j, WhiteSettings &s) {
 	s._musicIslandEnabled = j.value(
 		"musicIslandEnabled",
 		defaults._musicIslandEnabled.current());
+	s._musicYtDlpEnabled = j.value(
+		"musicYtDlpEnabled",
+		defaults._musicYtDlpEnabled.current());
+	s._musicYtDlpProxy = QString::fromStdString(j.value(
+		"musicYtDlpProxy",
+		defaults._musicYtDlpProxy.current().toStdString()));
 	s._musicIslandPosition = std::clamp(
 		j.value("musicIslandPosition", defaults._musicIslandPosition.current()),
 		0,
@@ -2523,6 +2546,11 @@ void from_json(const nlohmann::json &j, WhiteSettings &s) {
 	s._eyePupilOnClick = j.value(
 		"eyePupilOnClick",
 		defaults._eyePupilOnClick.current());
+	s._eyeViolet = j.value("eyeViolet", defaults._eyeViolet.current());
+	s._eyeMusic = j.value("eyeMusic", defaults._eyeMusic.current());
+	s._eyeMusicSystem = j.value(
+		"eyeMusicSystem",
+		defaults._eyeMusicSystem.current());
 
 	s._showCryptoInDrawer = j.value(
 		"showCryptoInDrawer",
@@ -2768,6 +2796,25 @@ void WhiteSettings::setEyeGlitchOnClick(bool val) {
 void WhiteSettings::setEyePupilOnClick(bool val) {
 	if (_eyePupilOnClick.current() == val) return;
 	_eyePupilOnClick = val;
+	save();
+}
+
+void WhiteSettings::setEyeViolet(bool val) {
+	if (_eyeViolet.current() == val) return;
+	_eyeViolet = val;
+	WhiteFeatures::EyeBackground::Sync();
+	save();
+}
+
+void WhiteSettings::setEyeMusic(bool val) {
+	if (_eyeMusic.current() == val) return;
+	_eyeMusic = val;
+	save();
+}
+
+void WhiteSettings::setEyeMusicSystem(bool val) {
+	if (_eyeMusicSystem.current() == val) return;
+	_eyeMusicSystem = val;
 	save();
 }
 

@@ -50,6 +50,7 @@
 #include "white/ui/components/typing_animation_picker.h"
 #include "white/ui/components/lyrics_window.h"
 #include "white/features/music/karaoke_style.h"
+#include "white/features/music/ytdlp.h"
 #include "ui/toast/toast.h"
 #include "ui/painter.h"
 #include "lottie/lottie_icon.h"
@@ -2952,6 +2953,45 @@ const auto kWhitegramAppearanceMeta = BuildHelper({
 	});
 	builder.scope([&] {
 	white.addSettingToggle({
+		.id = u"whitegram/eyeViolet"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Фиолетовый глаз"),
+			QString("Violet eye")),
+		.getter = &WhiteSettings::eyeViolet,
+		.setter = &WhiteSettings::setEyeViolet,
+		.icon = { &st::menuIconShowInChat },
+		.keywords = {
+			u"violet"_q,
+			u"music"_q,
+			QString::fromUtf8("фиолетовый"),
+			QString::fromUtf8("музыка"),
+		},
+		.toggled = WhiteSettings::getInstance().eyeVioletValue(),
+	});
+	builder.scope([&] {
+	white.addSettingToggle({
+		.id = u"whitegram/eyeMusic"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Реагировать на музыку"),
+			QString("React to music")),
+		.getter = &WhiteSettings::eyeMusic,
+		.setter = &WhiteSettings::setEyeMusic,
+		.icon = { &st::menuIconShowInChat },
+		.toggled = WhiteSettings::getInstance().eyeMusicValue(),
+	});
+	builder.scope([&] {
+	white.addSettingToggle({
+		.id = u"whitegram/eyeMusicSystem"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Звук всего компьютера"),
+			QString("Sound of the whole PC")),
+		.getter = &WhiteSettings::eyeMusicSystem,
+		.setter = &WhiteSettings::setEyeMusicSystem,
+		.icon = { &st::menuIconShowInChat },
+	});
+	}, WhiteSettings::getInstance().eyeMusicValue());
+	}, WhiteSettings::getInstance().eyeVioletValue());
+	white.addSettingToggle({
 		.id = u"whitegram/eyeBlinkOnClick"_q,
 		.title = trWhitegram(
 			QString::fromUtf8("Левый клик: моргание"),
@@ -3053,14 +3093,21 @@ const auto kWhitegramAppearanceMeta = BuildHelper({
 			"Глаз из символов следит за курсором, даже когда "
 			"курсор вне окна Whitegram. С эффектом стекла он "
 			"заменяет фон всего окна, без него — только обои "
-			"чата."),
+			"чата. Фиолетовый глаз слушает звук, который играет "
+			"компьютер: только уровень громкости, без записи и "
+			"без отправки. Если «Звук всего компьютера» выключен, "
+			"он слушает только пока играет плеер Whitegram."),
 		QString(
 			"The keys and the click work even while Whitegram is "
 			"not focused, as long as its window is visible. "
 			"An eye made of characters follows the cursor even "
 			"outside of the Whitegram window. With the glass "
 			"effect it replaces the backdrop of the whole "
-			"window, without it only the chat wallpaper.")));
+			"window, without it only the chat wallpaper. "
+			"The violet eye listens to what the computer plays: "
+			"loudness only, nothing is recorded or sent. With "
+			"\"Sound of the whole PC\" off it listens only while "
+			"the Whitegram player plays.")));
 	builder.addSkip();
 
 	builder.addSubsectionTitle(trWhitegram(
@@ -3381,6 +3428,50 @@ void ShowWeatherCityBox(not_null<Ui::GenericBox*> box) {
 	}, field->lifetime());
 }
 
+void ShowYtDlpProxyBox(not_null<Ui::GenericBox*> box) {
+	box->setTitle(trWhitegram(
+		QString::fromUtf8("Прокси для yt-dlp"),
+		QString("Proxy for yt-dlp")));
+	box->setWidth(st::boxWideWidth);
+	box->addRow(object_ptr<Ui::FlatLabel>(
+		box,
+		trWhitegram(
+			QString::fromUtf8(
+				"Через этот адрес yt-dlp ходит на YouTube и SoundCloud. "
+				"Подходят http://, https://, socks5:// и socks5h://. "
+				"Оставьте поле пустым, если VPN включён для всей системы. "
+				"Адрес хранится в настройках открытым текстом."),
+			QString(
+				"yt-dlp reaches YouTube and SoundCloud through this "
+				"address. http://, https://, socks5:// and socks5h:// are "
+				"accepted. Leave it empty when your VPN covers the whole "
+				"system. The address is stored in the settings as plain "
+				"text.")),
+		st::boxLabel));
+	const auto field = box->addRow(
+		object_ptr<Ui::InputField>(
+			box,
+			st::whitegramBypassMirrorField,
+			rpl::single(u"socks5://127.0.0.1:1080"_q),
+			WhiteSettings::getInstance().musicYtDlpProxy()),
+		st::whitegramBypassMirrorFieldMargin);
+	field->setFocus();
+	const auto apply = [=] {
+		const auto text = field->getLastText().trimmed();
+		if (!text.isEmpty() && !Whitegram::Music::YtDlp::ValidProxy(text)) {
+			field->showError();
+			return;
+		}
+		WhiteSettings::getInstance().setMusicYtDlpProxy(text);
+		box->closeBox();
+	};
+	box->addButton(trWhitegram(QString::fromUtf8("Сохранить"), QString("Save")), apply);
+	box->addButton(tr::lng_cancel(), [=] { box->closeBox(); });
+	field->submits() | rpl::on_next([=](Qt::KeyboardModifiers) {
+		apply();
+	}, field->lifetime());
+}
+
 // Look of the karaoke screen, its glass cards and the island: one stored style.
 void AddKaraokeStyleSettings(
 		SectionBuilder &builder,
@@ -3525,6 +3616,7 @@ void AddKaraokeStyleSettings(
 	slider("dim", "Затемнение фона", "Background dimming", &Style::dim, 0, 5, 17, u"%"_q);
 	slider("saturation", "Насыщенность фона", "Background saturation", &Style::saturation, 0, 10, 17, u"%"_q);
 	toggle("particles", "Частицы в воздухе", "Floating particles", &Style::particles, &st::menuIconStats);
+	toggle("gpu", "Фон на видеокарте (тест, со следующего открытия)", "Backdrop on the video card (test, from the next opening)", &Style::gpu, &st::menuIconStats);
 	builder.addSkip();
 	builder.addDividerText(title(
 		"Настроение определяется по словам песни: любовь, ночь, дождь, "
@@ -3679,6 +3771,54 @@ const auto kWhitegramMusicIslandMeta = BuildHelper({
 		QString(
 			"A floating player over the chat. It appears while music is "
 			"playing and expands on hover or click.")));
+
+	builder.addSkip();
+	white.addSettingToggle({
+		.id = u"whitegram/musicYtDlpEnabled"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Поиск через yt-dlp"),
+			QString("Search with yt-dlp")),
+		.getter = &WhiteSettings::musicYtDlpEnabled,
+		.setter = &WhiteSettings::setMusicYtDlpEnabled,
+		.icon = { &st::menuIconSearch },
+		.keywords = {
+			u"yt-dlp"_q,
+			u"youtube"_q,
+			u"soundcloud"_q,
+			QString::fromUtf8("ютуб"),
+			QString::fromUtf8("саундклауд"),
+		},
+	});
+	const auto proxyController = builder.controller();
+	builder.addButton({
+		.id = u"whitegram/musicYtDlpProxy"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Прокси для yt-dlp"),
+			QString("Proxy for yt-dlp")),
+		.icon = { &st::menuIconSearch },
+		.label = settings->musicYtDlpProxyValue(
+		) | rpl::map([](const QString &proxy) {
+			return proxy.isEmpty() ? QString::fromUtf8("Нет") : QUrl(proxy).host();
+		}),
+		.onClick = [=] {
+			if (proxyController) {
+				proxyController->show(Box(ShowYtDlpProxyBox));
+			}
+		},
+		.keywords = { u"proxy"_q, u"vpn"_q, QString::fromUtf8("прокси") },
+	});
+	builder.addSkip();
+	builder.addDividerText(trWhitegram(
+		QString::fromUtf8(
+			"YouTube, SoundCloud и ссылки с других сайтов в поиске "
+			"музыки. Программа yt-dlp (23 МБ, лицензия GPLv3+) "
+			"скачивается с github.com по вашей кнопке и проверяется "
+			"по SHA-256. Треки качаются с вашего адреса."),
+		QString(
+			"YouTube, SoundCloud and links from other sites in the music "
+			"search. The yt-dlp program (23 MB, GPLv3+ licence) is "
+			"downloaded from github.com when you press the button and is "
+			"checked by SHA-256. Tracks are fetched from your address.")));
 
 	builder.scope([&] {
 		builder.addSkip();

@@ -10,6 +10,7 @@ struct AlignReport {
 	bool changed = false;
 	bool autoSynced = false;
 	std::int64_t offsetMs = 0;
+	double scale = 0.; // speed correction confirmed for stretched timing, 0 when none
 };
 
 // Published timing made for another cut of the song: shifts it to where the voice starts.

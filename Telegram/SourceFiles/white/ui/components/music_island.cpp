@@ -2594,11 +2594,15 @@ void MusicIsland::alignLyrics() {
 				return;
 			}
 			LOG(("Karaoke sync: %1, %2 lines").arg(
-				report.offsetMs
+				(report.scale > 0.)
+					? u"stretched catalogue timing"_q
+					: report.offsetMs
 					? (u"voice-matched shift "_q + QString::number(report.offsetMs) + u" ms"_q)
 					: report.autoSynced
 					? u"approximate spectral timing"_q
-					: u"local model alignment"_q,
+					: data.synced
+					? u"local model alignment"_q
+					: u"words only"_q,
 				QString::number(data.lines.size())));
 			strong->_lyrics = std::move(data);
 			strong->_lyricsActive = -1;

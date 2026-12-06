@@ -2,9 +2,13 @@
 // Copyright @Radolyn, 2026
 #include "white/features/eye_background/eye_background.h"
 
+#include "white/features/eye_background/eye_violet.h"
 #include "white/white_settings.h"
 #include "base/flat_map.h"
 #include "base/timer.h"
+#include "media/audio/media_audio.h"
+#include "media/player/media_player_instance.h"
+#include "ui/text/format_song_document_name.h"
 #include "ui/power_saving.h"
 #include "ui/style/style_core.h"
 
@@ -30,6 +34,7 @@ namespace {
 
 constexpr auto kFrame = crl::time(33);
 constexpr auto kIdle = crl::time(100);
+constexpr auto kPulse = crl::time(40);
 constexpr auto kBlink = crl::time(450);
 constexpr auto kBlinkEvery = crl::time(8000);
 constexpr auto kBackdrop = 0xFF030304U;
@@ -38,8 +43,9 @@ constexpr auto kLidHalf = 1.46f;
 constexpr auto kIris = 0.34f;
 constexpr auto kOpen = 0.72f;
 constexpr auto kHalfPi = 1.5707963f;
-constexpr char kRamp[] = " .`':;~-=+*?/|\\!()[]tfjrxnvcz#%M@W&8$";
-constexpr auto kGlyphs = int(sizeof(kRamp)) - 1;
+// The crimson eye uses only the ramp at the start of kGlyphSet.
+constexpr auto kGlyphs = 37;
+static_assert(kGlyphSet[kGlyphs - 1] == '$');
 
 struct Cell {
 	float ax = 0.;
@@ -308,14 +314,25 @@ private:
 	void prepareAtlas(const QFont &font, int ascent);
 	[[nodiscard]] QRect render(QRect cells);
 	[[nodiscard]] bool renderCell(int row, int column);
+	[[nodiscard]] uint32 crimson(int row, int from, int shift) const;
 	void tear(float power, crl::time now);
 	void tick();
+	void tickViolet(Violet::Step step, float glitch);
+	void paintTags();
+	void refresh(QRect cells);
 	void wake();
 	[[nodiscard]] bool animating() const;
 	[[nodiscard]] float blinkClosed(crl::time now);
 	[[nodiscard]] QRect toWidget(QRect cells) const;
 
 	const QPointer<QWidget> _widget;
+	const std::unique_ptr<Violet> _violet;
+	std::unique_ptr<Levels> _levels;
+	std::vector<QRect> _tagRects;
+	AudioMsgId _trackId;
+	QString _track;
+	QFont _font;
+	int _ascent = 0;
 	base::Timer _timer;
 	QImage _atlas;
 	QImage _frame;
@@ -344,6 +361,9 @@ private:
 
 Eye::Eye(not_null<QWidget*> widget)
 : _widget(widget.get())
+, _violet(WhiteSettings::getInstance().eyeViolet()
+	? std::make_unique<Violet>()
+	: nullptr)
 , _timer([=] { tick(); })
 , _blinkNext(crl::now() + kBlinkEvery) {
 	if (const auto handle = widget->window()->windowHandle()) {
@@ -430,7 +450,9 @@ void Eye::resize(QSize fill, int ratio) {
 	_cell = QSize(
 		std::max(metrics.horizontalAdvance(QLatin1Char('M')), 4),
 		std::max(metrics.height(), 6));
-	prepareAtlas(font, metrics.ascent());
+	_font = font;
+	_ascent = metrics.ascent();
+	prepareAtlas(font, _ascent);
 
 	const auto width = _cell.width();
 	const auto height = _cell.height();
@@ -442,10 +464,11 @@ void Eye::resize(QSize fill, int ratio) {
 		_rows * height,
 		QImage::Format_RGB32);
 	_frame.setDevicePixelRatio(ratio);
-	_cells.resize(_columns * _rows);
+	_cells.resize(_violet ? 0 : (_columns * _rows));
 	_inks.assign(_columns * _rows, ~uint32(0));
 	_shifts.assign(_rows, 0);
-	for (auto row = 0; row != _rows; ++row) {
+	_tagRects.clear();
+	for (auto row = 0; row != (_violet ? 0 : _rows); ++row) {
 		for (auto column = 0; column != _columns; ++column) {
 			_cells[row * _columns + column] = MakeCell(
 				float((column + 0.5) * width - half.width()),
@@ -469,15 +492,24 @@ void Eye::resize(QSize fill, int ratio) {
 		int((half.height() + 1.7 * unit) / height) + 1,
 		_rows);
 	_live = QRect(left, top, right - left, bottom - top);
+	if (_violet) {
+		_violet->resize(
+			_columns,
+			_rows,
+			QSizeF(width, height) / unit,
+			half / unit);
+		_live = _violet->live();
+	}
 
 	_drawn = _pose;
 	const auto all = QRect(0, 0, _columns, _rows);
 	[[maybe_unused]] const auto dirty = render(all);
+	paintTags();
 }
 
 void Eye::prepareAtlas(const QFont &font, int ascent) {
 	auto atlas = QImage(
-		_cell.width() * kGlyphs,
+		_cell.width() * kGlyphSetSize,
 		_cell.height(),
 		QImage::Format_ARGB32_Premultiplied);
 	atlas.fill(Qt::black);
@@ -485,11 +517,11 @@ void Eye::prepareAtlas(const QFont &font, int ascent) {
 		auto p = QPainter(&atlas);
 		p.setFont(font);
 		p.setPen(Qt::white);
-		for (auto i = 1; i != kGlyphs; ++i) {
+		for (auto i = 1; i != kGlyphSetSize; ++i) {
 			p.drawText(
 				i * _cell.width(),
 				ascent,
-				QString(QLatin1Char(kRamp[i])));
+				QString(QLatin1Char(kGlyphSet[i])));
 		}
 	}
 	_atlas = std::move(atlas).convertToFormat(QImage::Format_Grayscale8);
@@ -514,27 +546,17 @@ bool Eye::renderCell(int row, int column) {
 	const auto shift = _shifts[row];
 	// A shift can exceed the width of a narrow section.
 	const auto from = ((column - shift) % _columns + _columns) % _columns;
-	auto ink = Shade(_cells[row * _columns + from], _drawn);
-	if (shift && !(row % 3)) {
-		ink.lum = std::min(ink.lum + _glitch * 0.45f, 1.f);
-	}
-	const auto glyph = std::clamp(
-		int(ink.lum * (kGlyphs - 1) + 0.5f),
-		0,
-		kGlyphs - 1);
-	const auto level = ink.accent
-		? std::min(0.14f + ink.lum * 0.88f, 1.f)
-		: std::min(0.16f + ink.lum * 0.78f, 1.f);
-	const auto red = int(level * (ink.accent ? 158 : 242));
-	const auto green = int(level * (ink.accent ? 24 : 245));
-	const auto blue = int(level * (ink.accent ? 31 : 252));
-	const auto packed = !glyph
-		? uint32(0)
-		: uint32((glyph << 24) | (red << 16) | (green << 8) | blue);
+	const auto packed = _violet
+		? _violet->ink(from, row)
+		: crimson(row, from, shift);
 	if (_inks[index] == packed) {
 		return false;
 	}
 	_inks[index] = packed;
+	const auto glyph = int(packed >> 24);
+	const auto red = int((packed >> 16) & 0xFFU);
+	const auto green = int((packed >> 8) & 0xFFU);
+	const auto blue = int(packed & 0xFFU);
 
 	const auto width = _cell.width();
 	const auto height = _cell.height();
@@ -557,6 +579,26 @@ bool Eye::renderCell(int row, int column) {
 		}
 	}
 	return true;
+}
+
+uint32 Eye::crimson(int row, int from, int shift) const {
+	auto ink = Shade(_cells[row * _columns + from], _drawn);
+	if (shift && !(row % 3)) {
+		ink.lum = std::min(ink.lum + _glitch * 0.45f, 1.f);
+	}
+	const auto glyph = std::clamp(
+		int(ink.lum * (kGlyphs - 1) + 0.5f),
+		0,
+		kGlyphs - 1);
+	const auto level = ink.accent
+		? std::min(0.14f + ink.lum * 0.88f, 1.f)
+		: std::min(0.16f + ink.lum * 0.78f, 1.f);
+	const auto red = int(level * (ink.accent ? 158 : 242));
+	const auto green = int(level * (ink.accent ? 24 : 245));
+	const auto blue = int(level * (ink.accent ? 31 : 252));
+	return !glyph
+		? uint32(0)
+		: uint32((glyph << 24) | (red << 16) | (green << 8) | blue);
 }
 
 // Torn rows as in the reference: a few rows of the eye slide sideways.
@@ -627,6 +669,7 @@ QRect Eye::toWidget(QRect cells) const {
 void Eye::tick() {
 	// A hidden or minimized window stops the timer; wake() restarts it.
 	if (!animating()) {
+		_levels = nullptr;
 		return;
 	}
 	const auto now = crl::now();
@@ -639,7 +682,8 @@ void Eye::tick() {
 		QPoint(_fill.width() / 2, _fromy + _fill.height() / 2));
 	const auto delta = QCursor::pos() - center;
 	const auto &input = PollInput(now);
-	if (input.blink > _inputSeen && !_blinkAt) {
+	const auto blink = (input.blink > _inputSeen);
+	if (blink && !_blinkAt) {
 		_blinkAt = now;
 	}
 	_inputSeen = now;
@@ -652,6 +696,19 @@ void Eye::tick() {
 	// The eye sits behind the screen: a far cursor turns it to the limit.
 	const auto reach = std::hypot(distance, 2.5f);
 	const auto close = std::clamp(1.f - distance / 4.f, 0.f, 1.f);
+	// A click narrows the pupil and the lids for a moment.
+	const auto faded = float(now - input.pulse) / 1000.f * 2.2f;
+	const auto pulse = input.pulse ? std::max(1.f - faded, 0.f) : 0.f;
+	if (_violet) {
+		tickViolet({
+			.now = now,
+			.dt = dt,
+			.look = QPointF(x / reach, y / reach),
+			.blink = blink,
+			.pulse = pulse,
+		}, glitch);
+		return;
+	}
 	const auto yaw = x / reach * 0.62f;
 	const auto pitch = y / reach * 0.46f;
 	const auto pull = [&](float target, float value, float speed) {
@@ -661,9 +718,6 @@ void Eye::tick() {
 	_pitchSpeed += pull(pitch, _pose.pitch, _pitchSpeed);
 	_pose.yaw += _yawSpeed * dt;
 	_pose.pitch += _pitchSpeed * dt;
-	// A click narrows the pupil and the lids for a moment.
-	const auto faded = float(now - input.pulse) / 1000.f * 2.2f;
-	const auto pulse = input.pulse ? std::max(1.f - faded, 0.f) : 0.f;
 	_pose.pupil += (1.12f - 0.46f * close - 0.25f * pulse - _pose.pupil)
 		* std::min(dt * 10.f, 1.f);
 	_pose.lid = (kOpen - 0.06f * close - 0.14f * pulse)
@@ -690,6 +744,112 @@ void Eye::tick() {
 		|| (pulse > 0.f)
 		|| (std::abs(_yawSpeed) + std::abs(_pitchSpeed) > 0.01f);
 	_timer.callOnce(moving ? kFrame : kIdle);
+}
+
+void Eye::tickViolet(Violet::Step step, float glitch) {
+	using namespace Media::Player;
+	const auto &settings = WhiteSettings::getInstance();
+	const auto state = instance()->getState(AudioMsgId::Type::Song);
+	const auto song = ShowPauseIcon(state.state)
+		? state.id.audio()
+		: nullptr;
+	step.music = settings.eyeMusic();
+	// shortcut: levels of the whole output, upgrade to a process tap.
+	if (step.music && (song || settings.eyeMusicSystem())) {
+		if (!_levels) {
+			_levels = std::make_unique<Levels>();
+		}
+		step.sound = _levels->read();
+	} else {
+		_levels = nullptr;
+	}
+	if (!song) {
+		_trackId = AudioMsgId();
+		_track = QString();
+	} else if (_trackId != state.id) {
+		_trackId = state.id;
+		const auto format = Ui::Text::FormatSongNameFor(song);
+		const auto name = format.composedName();
+		_track = name.performer.isEmpty()
+			? name.title
+			: (name.performer + u" - "_q + name.title);
+	}
+	step.track = _track;
+
+	const auto changed = _violet->advance(step);
+	const auto power = std::max(glitch, _violet->glitch());
+	if (changed || (power > 0.f) || (_glitch > 0.f)) {
+		_live = _violet->live();
+		tear(power, step.now);
+		refresh(render(_live));
+		for (const auto &rect : base::take(_tagRects)) {
+			refresh(render(rect));
+		}
+		paintTags();
+	}
+	const auto moving = _violet->busy() || (power > 0.f);
+	_timer.callOnce(moving ? kPulse : kIdle);
+}
+
+// Labels are painter text over the cells: a track title is not ASCII.
+void Eye::paintTags() {
+	if (!_violet || _frame.isNull()) {
+		return;
+	}
+	const auto width = _cell.width();
+	const auto height = _cell.height();
+	// The frame has a pixel ratio: this view of it is in device pixels.
+	auto view = QImage(
+		_frame.bits(),
+		_frame.width(),
+		_frame.height(),
+		_frame.bytesPerLine(),
+		QImage::Format_RGB32);
+	auto p = QPainter(&view);
+	p.setFont(_font);
+	const auto metrics = QFontMetrics(_font);
+	for (const auto &tag : _violet->tags()) {
+		const auto text = metrics.elidedText(
+			tag.text,
+			Qt::ElideRight,
+			40 * width);
+		const auto wide = std::min(
+			metrics.horizontalAdvance(text) / width + 3,
+			_columns);
+		const auto tall = std::min(2, _rows);
+		const auto cells = QRect(
+			std::clamp(tag.cell.x(), 0, _columns - wide),
+			std::clamp(tag.cell.y(), 0, _rows - tall),
+			wide,
+			tall);
+		const auto box = QRect(
+			cells.x() * width,
+			cells.y() * height + height / 4,
+			wide * width - 1,
+			height * 3 / 2);
+		p.fillRect(box, QColor::fromRgba(kBackdrop));
+		const auto alert = QColor(255, 48, 72);
+		p.setPen(tag.alert ? alert : QColor(200, 168, 255));
+		p.drawRect(box);
+		const auto gap = (box.height() - metrics.height()) / 2;
+		p.drawText(box.x() + width, box.y() + gap + _ascent, text);
+		// The next render of these cells puts the glyphs back.
+		for (auto row = cells.y(); row <= cells.bottom(); ++row) {
+			const auto index = row * _columns + cells.x();
+			std::fill_n(begin(_inks) + index, wide, ~uint32(0));
+		}
+		_tagRects.push_back(cells);
+		refresh(cells);
+	}
+}
+
+void Eye::refresh(QRect cells) {
+	if (cells.isEmpty()) {
+		return;
+	}
+	const auto rect = toWidget(cells);
+	_widget->update(rect);
+	updateCovers(rect);
 }
 
 [[nodiscard]] auto &Eyes() {
@@ -766,9 +926,8 @@ QString KeyName(int key) {
 }
 
 void Sync() {
-	if (!Enabled()) {
-		Eyes().clear();
-	}
+	// A new eye picks up the chosen look.
+	Eyes().clear();
 	for (const auto widget : QApplication::topLevelWidgets()) {
 		widget->update();
 		UpdateOpaque(widget);

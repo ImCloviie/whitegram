@@ -978,6 +978,9 @@ public:
 	[[nodiscard]] bool hidePhoneNumber() const { return _hidePhoneNumber.current(); }
 	[[nodiscard]] PhoneRevealMode phoneRevealMode() const { return _phoneRevealMode.current(); }
 	[[nodiscard]] bool musicIslandEnabled() const { return _musicIslandEnabled.current(); }
+	[[nodiscard]] bool musicYtDlpEnabled() const { return _musicYtDlpEnabled.current(); }
+	[[nodiscard]] const QString &musicYtDlpProxy() const { return _musicYtDlpProxy.current(); }
+	[[nodiscard]] rpl::producer<QString> musicYtDlpProxyValue() const { return _musicYtDlpProxy.value(); }
 	[[nodiscard]] int musicIslandPosition() const { return _musicIslandPosition.current(); }
 	[[nodiscard]] bool musicIslandHideTopBar() const { return _musicIslandHideTopBar.current(); }
 	[[nodiscard]] int musicIslandExpandMode() const { return _musicIslandExpandMode.current(); }
@@ -1131,6 +1134,8 @@ public:
 	void setHidePhoneNumber(bool val);
 	void setPhoneRevealMode(PhoneRevealMode val);
 	void setMusicIslandEnabled(bool val);
+	void setMusicYtDlpEnabled(bool val);
+	void setMusicYtDlpProxy(const QString &val);
 	void setMusicIslandPosition(int val);
 	void setMusicIslandHideTopBar(bool val);
 	void setMusicIslandExpandMode(int val);
@@ -1541,6 +1546,21 @@ public:
   [[nodiscard]] bool eyePupilOnClick() const {
     return _eyePupilOnClick.current();
   }
+  [[nodiscard]] bool eyeViolet() const {
+    return _eyeViolet.current();
+  }
+  [[nodiscard]] rpl::producer<bool> eyeVioletValue() const {
+    return _eyeViolet.value();
+  }
+  [[nodiscard]] bool eyeMusic() const {
+    return _eyeMusic.current();
+  }
+  [[nodiscard]] rpl::producer<bool> eyeMusicValue() const {
+    return _eyeMusic.value();
+  }
+  [[nodiscard]] bool eyeMusicSystem() const {
+    return _eyeMusicSystem.current();
+  }
 
   [[nodiscard]] bool showCryptoInDrawer() const {
     return _showCryptoInDrawer.current();
@@ -1601,6 +1621,9 @@ public:
   void setEyeBlinkOnClick(bool val);
   void setEyeGlitchOnClick(bool val);
   void setEyePupilOnClick(bool val);
+  void setEyeViolet(bool val);
+  void setEyeMusic(bool val);
+  void setEyeMusicSystem(bool val);
 
   void setShowCryptoInDrawer(bool val);
   void setShowSendBotInDrawer(bool val);
@@ -1925,6 +1948,8 @@ private:
   rpl::variable<bool> _hidePhoneNumber = false;
   rpl::variable<PhoneRevealMode> _phoneRevealMode = PhoneRevealMode::OnClick;
   rpl::variable<bool> _musicIslandEnabled = true;
+  rpl::variable<bool> _musicYtDlpEnabled = true;
+  rpl::variable<QString> _musicYtDlpProxy;
   rpl::variable<int> _musicIslandPosition = 3;
   rpl::variable<bool> _musicIslandHideTopBar = true;
   rpl::variable<int> _musicIslandExpandMode = 2;
@@ -1997,6 +2022,9 @@ private:
   rpl::variable<bool> _eyeBlinkOnClick = true;
   rpl::variable<bool> _eyeGlitchOnClick = true;
   rpl::variable<bool> _eyePupilOnClick = true;
+  rpl::variable<bool> _eyeViolet = false;
+  rpl::variable<bool> _eyeMusic = true;
+  rpl::variable<bool> _eyeMusicSystem = true;
 
   rpl::variable<bool> _showCryptoInDrawer = true;
   rpl::variable<bool> _showSendBotInDrawer = false;

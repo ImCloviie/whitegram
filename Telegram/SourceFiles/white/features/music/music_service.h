@@ -36,6 +36,7 @@ struct Track {
 	[[nodiscard]] QString key() const;
 	[[nodiscard]] bool telegram() const;
 	[[nodiscard]] bool soundcloud() const;
+	[[nodiscard]] bool ytdlp() const;
 };
 
 struct Playlist {
@@ -50,6 +51,7 @@ enum class Source {
 	Audius,
 	Jamendo,
 	Telegram,
+	YouTube,
 };
 
 struct SearchResult {

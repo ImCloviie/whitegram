@@ -6,6 +6,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "white/features/music/music_service.h"
 
+#include "white/features/music/ytdlp.h"
 #include "white/features/whitegram_backend/whitegram_backend.h"
 #include "apiwrap.h"
 #include "base/random.h"
@@ -295,7 +296,23 @@ void FetchAudio(
 		return;
 	}
 	map[key].callbacks.push_back(std::move(done));
-	if (!ExternalSource(track.source)) {
+	if (track.ytdlp()) {
+		QDir().mkpath(CacheDir());
+		const auto part = path + u".dl"_q;
+		YtDlp::Download(track.id, part, [=](QString error) {
+			if (error.isEmpty()) {
+				QFile::remove(path);
+				if (!QFile::rename(part, path)) {
+					error = u"cache write failed"_q;
+				}
+			}
+			if (error.isEmpty()) {
+				PruneCache(path);
+			}
+			FinishDownload(key, error.isEmpty() ? path : QString(), error);
+		});
+		return;
+	} else if (!ExternalSource(track.source)) {
 		FinishDownload(key, QString(), u"unknown source"_q);
 		return;
 	}
@@ -386,6 +403,12 @@ bool Track::soundcloud() const {
 	return source == u"soundcloud"_q;
 }
 
+bool Track::ytdlp() const {
+	return (source == u"youtube"_q)
+		|| (source == u"scdl"_q)
+		|| (source == u"ytdlp"_q);
+}
+
 void Search(
 		not_null<Main::Session*> session,
 		const QString &query,
@@ -393,6 +416,12 @@ void Search(
 		Fn<void(SearchResult)> done) {
 	if (source == Source::Telegram) {
 		SearchTelegram(session, query, std::move(done));
+		return;
+	} else if (YtDlp::Wanted(source, query)) {
+		YtDlp::Search(query, source, std::move(done));
+		return;
+	} else if (source == Source::YouTube) {
+		done({});
 		return;
 	}
 	auto params = QUrlQuery();

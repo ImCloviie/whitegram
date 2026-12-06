@@ -6,6 +6,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "white/ui/components/music_page.h"
 
+#include "white/features/music/ytdlp.h"
 #include "white/ui/components/lyrics_window.h"
 #include "white/ui/components/music_island.h"
 #include "base/event_filter.h"
@@ -57,12 +58,13 @@ const auto kNavLabels = std::array<const char*, 4>{
 	"Библиотека",
 	"Плейлисты",
 };
-const auto kChipLabels = std::array<const char*, 5>{
+const auto kChipLabels = std::array<const char*, 6>{
 	"Все",
 	"SoundCloud",
 	"Audius",
 	"Jamendo",
 	"Telegram",
+	"YouTube",
 };
 
 [[nodiscard]] double Unit() {
@@ -78,8 +80,12 @@ const auto kChipLabels = std::array<const char*, 5>{
 }
 
 [[nodiscard]] QColor SourceColor(const QString &source) {
-	if (source == u"soundcloud"_q) {
+	if (source == u"soundcloud"_q || source == u"scdl"_q) {
 		return QColor(255, 85, 0);
+	} else if (source == u"youtube"_q) {
+		return QColor(255, 48, 64);
+	} else if (source == u"ytdlp"_q) {
+		return QColor(140, 150, 170);
 	} else if (source == u"audius"_q) {
 		return QColor(204, 15, 224);
 	} else if (source == u"jamendo"_q) {
@@ -89,8 +95,12 @@ const auto kChipLabels = std::array<const char*, 5>{
 }
 
 [[nodiscard]] QString SourceLabel(const QString &source) {
-	if (source == u"soundcloud"_q) {
+	if (source == u"soundcloud"_q || source == u"scdl"_q) {
 		return u"SoundCloud"_q;
+	} else if (source == u"youtube"_q) {
+		return u"YouTube"_q;
+	} else if (source == u"ytdlp"_q) {
+		return u"Web"_q;
 	} else if (source == u"audius"_q) {
 		return u"Audius"_q;
 	} else if (source == u"jamendo"_q) {
@@ -293,6 +303,14 @@ MusicPage::MusicPage(
 		}
 	}, lifetime());
 
+	YtDlp::InstallChanges() | rpl::on_next([=] {
+		if (YtDlp::Installed() && YtDlp::InstallProgress() < 0) {
+			runSearch();
+		} else {
+			repaintPage();
+		}
+	}, lifetime());
+
 	_spinner.init([=] {
 		if (!_searchPending && !Queue::Instance().preparing()) {
 			_spinner.stop();
@@ -418,7 +436,8 @@ void MusicPage::runSearch() {
 	_searchError = QString();
 	_searchPending = 0;
 	scrollTo(0., false);
-	if (query.isEmpty()) {
+	if (query.isEmpty()
+		|| (YtDlp::Wanted(_source, query) && !YtDlp::Installed())) {
 		repaintPage();
 		return;
 	}
@@ -954,6 +973,9 @@ double MusicPage::paintSearch(QPainter &p, double top) {
 	auto chipLeft = capsule.x();
 	const auto chipTop = capsule.bottom() + 16 * u;
 	for (auto i = 0; i != int(kChipLabels.size()); ++i) {
+		if (i == int(Source::YouTube) && !YtDlp::Enabled()) {
+			continue;
+		}
 		chipLeft = paintPill(
 			p,
 			QPointF(chipLeft, chipTop),
@@ -972,6 +994,20 @@ double MusicPage::paintSearch(QPainter &p, double top) {
 	auto bottom = rowsTop;
 	if (_query.isEmpty()) {
 		paintHint(p, rowsTop, Utf("Введите название трека или имя исполнителя."));
+		bottom += 72 * u;
+	} else if (YtDlp::Wanted(_source, _query) && !YtDlp::Installed()) {
+		const auto progress = YtDlp::InstallProgress();
+		const auto error = YtDlp::InstallError();
+		paintHint(p, rowsTop, (progress >= 0)
+			? (Utf("Скачиваем yt-dlp… ") + QString::number(progress) + u'%')
+			: !error.isEmpty()
+			? (Utf("yt-dlp не установлен: ") + error)
+			: Utf("Для YouTube, SoundCloud и ссылок нужна программа yt-dlp: "
+				"23 МБ с github.com, лицензия GPLv3+, проверка по SHA-256."));
+		if (progress < 0) {
+			paintPill(p, QPointF(capsule.x(), rowsTop + 84 * u), Utf("Скачать yt-dlp"), true, Action::InstallYtDlp);
+			bottom += 48 * u;
+		}
 		bottom += 72 * u;
 	} else if (tracks.empty() && _searchPending > 0) {
 		paintSpinner(p, QRectF(capsule.x(), rowsTop + 8 * u, 28 * u, 28 * u), WhiteColor(200));
@@ -1642,6 +1678,7 @@ void MusicPage::activate(const Hit &hit) {
 		}
 		break;
 	case Action::Retry: runSearch(); break;
+	case Action::InstallYtDlp: YtDlp::Install(); break;
 	case Action::NowPrevious: player->previous(type); break;
 	case Action::NowPlay: player->playPause(type); break;
 	case Action::NowNext: player->next(type); break;
@@ -1683,7 +1720,10 @@ void MusicPage::showTrackMenu(int index) {
 			}));
 		});
 	}, &st::menuIconAdd);
-	_menu->addAction(Utf("Добавить в плейлист"), std::move(add), &st::menuIconAddToFolder);
+	// The playlist server stores only the sources it knows.
+	if (!track.ytdlp()) {
+		_menu->addAction(Utf("Добавить в плейлист"), std::move(add), &st::menuIconAddToFolder);
+	}
 	if (const auto playlist = openedPlaylist()) {
 		const auto id = playlist->id;
 		const auto count = int(playlist->tracks.size());

@@ -3,10 +3,12 @@
 // Copyright @Whitegram, 2026
 #pragma once
 
+#include "white/ui/components/lyrics_backdrop_gpu.h"
 #include "white/ui/utils/lyrics_engine.h"
 #include "white/ui/utils/lyrics_translate.h"
 #include "white/ui/utils/track_analysis.h"
 #include "white/ui/utils/weather_engine.h"
+#include "base/timer.h"
 #include "ui/effects/animations.h"
 #include "ui/rp_widget.h"
 
@@ -259,8 +261,13 @@ private:
 	void activate(Control control, QPoint point);
 	void updateDrag(QPoint point);
 
+	void paintFrame(QPainter &p);
 	void paintContent(QPainter &p);
 	void paintBackground(QPainter &p, std::int64_t position);
+	[[nodiscard]] LyricsBackdropState backdropState(std::int64_t position) const;
+	void createGpu();
+	void syncGpu();
+	void requestFrame();
 	void paintParticles(QPainter &p, bool front);
 	void paintGlass(QPainter &p, const QRectF &rect, std::int64_t position);
 	void paintPill(QPainter &p, std::int64_t position);
@@ -422,6 +429,10 @@ private:
 	QPixmap _glowCache;
 	QPixmap _lightCache;
 	std::vector<std::pair<QRectF, QPixmap>> _glassCache;
+	// The video card draws the background layers; the transparent overlay above them carries everything painted.
+	std::unique_ptr<LyricsBackdrop> _gpu;
+	QPointer<Ui::RpWidget> _gpuOverlay;
+	bool _gpuActive = false;
 
 	std::int64_t _basePosition = 0;
 	Fn<std::int64_t()> _positionCallback;
@@ -443,8 +454,34 @@ private:
 	int _paintFrames = 0;
 	double _avgPaint = 0.;
 	bool _lowQuality = false;
+	// Second step down for machines that stay slow in the low mode.
+	bool _minimalQuality = false;
+	crl::time _lowQualityAt = 0;
+	crl::time _lowQualityHold = 8000;
 	crl::time _nextFrameAt = 0;
+	base::Timer _frameTimer;
 	std::array<double, 5> _sectionTime = {};
+	// Counters of one "Karaoke:" log interval.
+	struct FrameStats {
+		crl::time lastPaintAt = 0;
+		double maxPaint = 0.;
+		crl::time maxGap = 0;
+		int slowGaps = 0;
+		double tick = 0.;
+		double maxTick = 0.;
+		int ticks = 0;
+		crl::time maxTickGap = 0;
+		double flush = 0.;
+		double maxFlush = 0.;
+		int flushes = 0;
+		double rebuild = 0.;
+		int rebuilds = 0;
+		int lowFrames = 0;
+		int lightFrames = 0;
+		int tintFrames = 0;
+		int glowFrames = 0;
+	};
+	mutable FrameStats _stats;
 	QPixmap _cardArt;
 	QImage _cardFrame;
 	QPixmap _cardMask;

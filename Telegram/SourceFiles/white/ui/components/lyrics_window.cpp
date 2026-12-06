@@ -14,14 +14,17 @@
 #include "white/features/music/karaoke_style.h"
 #include "settings.h"
 #include "base/event_filter.h"
+#include "base/invoke_queued.h"
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "lang/lang_instance.h"
 #include "media/audio/media_audio.h"
 #include "media/media_common.h"
 #include "media/player/media_player_instance.h"
+#include "ui/gl/gl_surface.h"
 #include "ui/image/image_prepare.h"
 #include "ui/painter.h"
+#include "ui/qt_object_factory.h"
 #include "ui/text/format_values.h"
 #include "ui/ui_utility.h"
 #include "logs.h"
@@ -85,6 +88,23 @@ const auto kOrange = QColor(255, 159, 10);
 [[nodiscard]] const ::Whitegram::Music::KaraokeStyle &KStyle() {
 	return ::Whitegram::Music::Style();
 }
+
+// Adds the time a cache rebuild took on the main thread to the frame statistics.
+class RebuildTimer final {
+public:
+	RebuildTimer(double &total, int &count) : _total(total), _count(count) {
+		_timer.start();
+	}
+	~RebuildTimer() {
+		_total += _timer.nsecsElapsed() / 1e6;
+		++_count;
+	}
+
+private:
+	QElapsedTimer _timer;
+	double &_total;
+	int &_count;
+};
 
 [[nodiscard]] QString Tr(const char *ru, const char *en) {
 	const auto &lang = Lang::GetInstance();
@@ -762,19 +782,29 @@ int WordCategory(const QString &normalized) {
 	if (normalized.size() < 3) {
 		return kNoCategory;
 	}
-	for (const auto &info : Categories()) {
-		for (const auto stem : info.stems) {
-			auto value = QString::fromUtf8(stem).trimmed();
-			const auto exact = value.endsWith(QChar(u'='));
-			if (exact) {
-				value.chop(1);
-			}
-			if (exact ? (normalized == value) : normalized.startsWith(value)) {
-				return info.id;
+	// WHY: the scan allocates a string per stem, and every tick asks for the same few words again.
+	static auto cache = QHash<QString, int>();
+	if (const auto i = cache.constFind(normalized); i != cache.cend()) {
+		return *i;
+	} else if (cache.size() > 4096) {
+		cache.clear();
+	}
+	const auto scan = [&] {
+		for (const auto &info : Categories()) {
+			for (const auto stem : info.stems) {
+				auto value = QString::fromUtf8(stem).trimmed();
+				const auto exact = value.endsWith(QChar(u'='));
+				if (exact) {
+					value.chop(1);
+				}
+				if (exact ? (normalized == value) : normalized.startsWith(value)) {
+					return int(info.id);
+				}
 			}
 		}
-	}
-	return kNoCategory;
+		return int(kNoCategory);
+	};
+	return *cache.insert(normalized, scan());
 }
 
 const CategoryInfo *FindCategory(int id) {
@@ -826,6 +856,16 @@ LyricsWindow::LyricsWindow(not_null<QWidget*> parent)
 		tick(now);
 		return isVisible();
 	});
+	_frameTimer.setCallback([=] {
+		if (isVisible()) {
+			tick(crl::now());
+			requestFrame();
+		}
+	});
+	sizeValue(
+	) | rpl::on_next([=](QSize) {
+		syncGpu();
+	}, lifetime());
 	WhiteSettings::getInstance().musicKaraokeCoverPathValue(
 	) | rpl::on_next([=](const QString &path) {
 		loadCustomCover(path);
@@ -920,6 +960,12 @@ void LyricsWindow::toggle(bool shown) {
 		return;
 	}
 	_shown = shown;
+	if (shown) {
+		// WHY: a window chooses how it reaches the screen when it is made, so the surface must exist before that.
+		createGpu();
+	} else {
+		syncGpu();
+	}
 	_transitionSharp = QPixmap();
 	_transitionBlur = QPixmap();
 	setAttribute(Qt::WA_OpaquePaintEvent, false);
@@ -961,6 +1007,8 @@ void LyricsWindow::toggle(bool shown) {
 		}
 		setFocus();
 		_lastTick = 0;
+		_statsAt = 0;
+		_stats = {};
 		if (!_animation.animating()) {
 			_animation.start();
 		}
@@ -985,9 +1033,11 @@ void LyricsWindow::toggle(bool shown) {
 			setAttribute(Qt::WA_OpaquePaintEvent, true);
 			_transitionSharp = QPixmap();
 			_transitionBlur = QPixmap();
+			syncGpu();
 		} else {
 			hide();
 			_animation.stop();
+			_frameTimer.cancel();
 			if (isWindow() && _home) {
 				setWindowOpacity(1.);
 				setParent(_home);
@@ -1337,6 +1387,7 @@ void LyricsWindow::computeGeometry() {
 }
 
 void LyricsWindow::relayout() {
+	const auto rebuild = RebuildTimer(_stats.rebuild, _stats.rebuilds);
 	_layoutSize = size();
 	computeGeometry();
 	_font = lyricFont();
@@ -1647,11 +1698,15 @@ void LyricsWindow::applyBackdrop(
 		QImage frost,
 		QImage glow,
 		QImage light) {
+	const auto rebuild = RebuildTimer(_stats.rebuild, _stats.rebuilds);
 	_backgroundCache = Ui::PixmapFromImage(std::move(background));
 	_lightCache = Ui::PixmapFromImage(std::move(light));
 	_frostImage = frost.convertToFormat(QImage::Format_RGB32);
 	_frost = Ui::PixmapFromImage(std::move(frost));
 	_glowCache = Ui::PixmapFromImage(std::move(glow));
+	if (_gpu) {
+		_gpu->setImages(_backgroundCache.toImage(), _lightCache.toImage(), _glowCache.toImage());
+	}
 	_backdropKey = key;
 	_glassCache.clear();
 	_widgetFrameKind = { Widget::None, Widget::None };
@@ -1663,6 +1718,7 @@ void LyricsWindow::ensureCache(int index) {
 	if (!line.sharp.isNull()) {
 		return;
 	}
+	const auto rebuild = RebuildTimer(_stats.rebuild, _stats.rebuilds);
 	const auto ratio = style::DevicePixelRatio();
 	const auto radius = std::max(3, int(_rowHeight * 0.14));
 	const auto pad = radius * 3;
@@ -1845,8 +1901,23 @@ void LyricsWindow::tickParticles(double dt, std::int64_t position) {
 }
 
 void LyricsWindow::tick(crl::time now) {
+	auto tickTimer = QElapsedTimer();
+	tickTimer.start();
+	const auto tickGuard = gsl::finally([&] {
+		const auto spent = tickTimer.nsecsElapsed() / 1e6;
+		_stats.tick += spent;
+		_stats.maxTick = std::max(_stats.maxTick, spent);
+		++_stats.ticks;
+	});
+	if (_lastTick) {
+		// Ticks come every 8 ms while the main thread is free, so a long gap is a stall of the whole app.
+		_stats.maxTickGap = std::max(_stats.maxTickGap, now - _lastTick);
+	}
 	const auto dt = _lastTick ? std::clamp((now - _lastTick) / 1000., 0., 0.05) : 0.016;
 	_lastTick = now;
+	if (_gpuActive && _gpu->failed()) {
+		syncGpu();
+	}
 	if (_layoutSize != size()) {
 		relayout();
 	}
@@ -2035,15 +2106,24 @@ void LyricsWindow::tick(crl::time now) {
 		_pillVelocity = 0.;
 	}
 	if (now >= _nextFrameAt) {
-		update();
+		requestFrame();
 	}
 }
 
 void LyricsWindow::paintEvent(QPaintEvent *e) {
+	// With the video card on, the overlay above the backdrop paints the frame instead.
+	if (!_gpuActive) {
+		auto p = QPainter(this);
+		paintFrame(p);
+	}
+}
+
+void LyricsWindow::paintFrame(QPainter &p) {
 	const auto started = crl::now();
 	auto frameTimer = QElapsedTimer();
 	frameTimer.start();
 	const auto cpuStarted = White::Ui::ThreadCpuMs();
+	const auto rebuildsBefore = _stats.rebuilds;
 	const auto guard = gsl::finally([&] {
 		++_textFrame;
 		if (_textSprites.size() > 1500) {
@@ -2059,18 +2139,49 @@ void LyricsWindow::paintEvent(QPaintEvent *e) {
 		_paintCpu += std::max(0., White::Ui::ThreadCpuMs() - cpuStarted);
 		_paintTime += crl::time(std::lround(spent));
 		++_paintFrames;
-		_avgPaint = _avgPaint ? (_avgPaint * 0.9 + spent * 0.1) : spent;
+		// WHY: a frame that rebuilt caches (track change) is a hitch, not a slow machine, so it does not count.
+		if (_stats.rebuilds == rebuildsBefore) {
+			const auto sample = std::min(spent, 40.);
+			_avgPaint = _avgPaint ? (_avgPaint * 0.9 + sample * 0.1) : sample;
+		}
 		if (!_lowQuality && _avgPaint > 20.) {
 			_lowQuality = true;
-		} else if (_lowQuality && _avgPaint < 8.) {
+			_lowQualityAt = started;
+		} else if (_lowQuality && !_minimalQuality && _avgPaint > 30. && started - _lowQualityAt > 3000) {
+			_minimalQuality = true;
+		} else if (_lowQuality && _avgPaint < 12. && started - _lowQualityAt > _lowQualityHold) {
+			// WHY: a machine that falls back again stays low twice as long, so the look does not flicker.
 			_lowQuality = false;
+			_minimalQuality = false;
+			_lowQualityHold = std::min(_lowQualityHold * 2, crl::time(300000));
 		}
-		// WHY: a heavy frame must leave the main thread room for the rest of the app,
-		// otherwise every Telegram animation and scroll stutters while karaoke is open.
-		// Measured from the frame start: animation ticks come every 8 ms, so a 14 ms floor lands on the 16 ms tick.
-		// Behind an active Telegram window the karaoke drops to 25 fps so the main thread stays free for it.
-		const auto floor = (isWindow() && !isActiveWindow()) ? crl::time(38) : crl::time(14);
+		// WHY: 5 ms after a heavy frame stay free for the rest of the app; the screen's rate in front, 25 fps behind another window.
+		const auto refresh = screen() ? screen()->refreshRate() : 60.;
+		const auto front = std::clamp(crl::time(std::lround(1000. / std::max(refresh, 1.))), crl::time(6), crl::time(16));
+		const auto floor = (isWindow() && !isActiveWindow()) ? crl::time(38) : front;
 		_nextFrameAt = started + std::max(floor, crl::time(std::lround(spent)) + 5);
+		// WHY: animation ticks restart their 8 ms grid after every paint, so waiting for one cost each frame up to 8 ms.
+		_frameTimer.callOnce(std::max(crl::time(1), _nextFrameAt - crl::now()));
+		if (_stats.lastPaintAt) {
+			const auto gap = started - _stats.lastPaintAt;
+			_stats.maxGap = std::max(_stats.maxGap, gap);
+			// Two missed 60 Hz frames; the 25 fps mode behind another window is slow on purpose.
+			if (gap > 34 && floor < 34) {
+				++_stats.slowGaps;
+			}
+		}
+		_stats.lastPaintAt = started;
+		_stats.maxPaint = std::max(_stats.maxPaint, spent);
+		if (_lowQuality) {
+			++_stats.lowFrames;
+		}
+		// WHY: the frame reaches the screen after paintEvent returns, a queued call lands right behind that.
+		InvokeQueued(this, [=] {
+			const auto after = std::max(0., frameTimer.nsecsElapsed() / 1e6 - spent);
+			_stats.flush += after;
+			_stats.maxFlush = std::max(_stats.maxFlush, after);
+			++_stats.flushes;
+		});
 		if (started - _statsAt >= 3000) {
 			if (_statsAt) {
 				const auto frames = std::max(1, _paintFrames);
@@ -2080,13 +2191,31 @@ void LyricsWindow::paintEvent(QPaintEvent *e) {
 					QString::number(width()),
 					QString::number(height()),
 					QString::number(style::DevicePixelRatio()),
-					_lowQuality ? u" low"_q : QString(),
+					_minimalQuality ? u" minimal"_q : _lowQuality ? u" low"_q : QString(),
 					QString::number(_sectionTime[0] / frames, 'f', 1),
 					QString::number(_sectionTime[1] / frames, 'f', 1),
 					QString::number(_sectionTime[2] / frames, 'f', 1))
 					+ u" lyrics "_q + QString::number(_sectionTime[3] / frames, 'f', 1)
 					+ u" top "_q + QString::number(_sectionTime[4] / frames, 'f', 1)
-					+ u", thread cpu "_q + QString::number(_paintCpu / frames, 'f', 1) + u" ms"_q);
+					+ u", thread cpu "_q + QString::number(_paintCpu / frames, 'f', 1) + u" ms"_q
+					+ u", paint max "_q + QString::number(_stats.maxPaint, 'f', 1)
+					+ u" ms, gap max "_q + QString::number(_stats.maxGap)
+					+ u" ms, gaps over 34 ms "_q + QString::number(_stats.slowGaps)
+					+ u", tick avg "_q + QString::number(_stats.tick / std::max(1, _stats.ticks), 'f', 2)
+					+ u" max "_q + QString::number(_stats.maxTick, 'f', 1)
+					+ u" ms, tick gap max "_q + QString::number(_stats.maxTickGap)
+					+ u" ms, after paint avg "_q + QString::number(_stats.flush / std::max(1, _stats.flushes), 'f', 1)
+					+ u" max "_q + QString::number(_stats.maxFlush, 'f', 1)
+					+ u" ms, rebuilds "_q + QString::number(_stats.rebuilds)
+					+ u" in "_q + QString::number(_stats.rebuild, 'f', 1)
+					+ u" ms, low frames "_q + QString::number(_stats.lowFrames)
+					+ u", layers light "_q + QString::number(_stats.lightFrames)
+					+ u" tint "_q + QString::number(_stats.tintFrames)
+					+ u" glow "_q + QString::number(_stats.glowFrames)
+					+ (isWindow() ? u", own window"_q : u", embedded"_q)
+					+ (Ui::GL::WindowUsesRhi(this) ? u" rhi"_q : u" raster"_q)
+					+ (_gpuActive ? u", gpu backdrop"_q : QString()));
+				_stats = FrameStats{ .lastPaintAt = started };
 			}
 			_statsAt = started;
 			_paintTime = 0;
@@ -2095,7 +2224,6 @@ void LyricsWindow::paintEvent(QPaintEvent *e) {
 			_paintCpu = 0.;
 		}
 	});
-	auto p = QPainter(this);
 	const auto shown = _showAnimation.value(_shown ? 1. : 0.);
 	if (shown >= 1.) {
 		paintContent(p);
@@ -2175,24 +2303,49 @@ void LyricsWindow::paintContent(QPainter &p) {
 	section(4);
 }
 
-void LyricsWindow::paintBackground(QPainter &p, std::int64_t position) {
-	p.drawPixmap(0, 0, _backgroundCache);
-	p.save();
+LyricsBackdropState LyricsWindow::backdropState(std::int64_t position) const {
+	auto result = LyricsBackdropState();
 	// Every full-screen layer costs milliseconds at 1440p, so each one is skipped while invisible.
-	if (_moodEnergy > 0.4 && !_lightCache.isNull()) {
-		p.setOpacity((_moodEnergy - 0.4) / 0.6);
-		p.drawPixmap(0, 0, _lightCache);
-		p.setOpacity(1.);
+	if (_moodEnergy > 0.4 && !_lightCache.isNull() && !_minimalQuality) {
+		result.light = (_moodEnergy - 0.4) / 0.6;
 	}
 	const auto rainAlpha = (_moodRain > 0.05) ? 55. * _moodRain : 0.;
 	const auto darkAlpha = (_moodDark > 0.05) ? 110. * _moodDark : 0.;
 	if (rainAlpha + darkAlpha >= 3.) {
 		const auto total = rainAlpha + darkAlpha;
-		p.fillRect(rect(), QColor(
+		result.tint = QColor(
 			int((15 * rainAlpha + 15 * darkAlpha) / total),
 			int((35 * rainAlpha + 5 * darkAlpha) / total),
 			int((65 * rainAlpha + 25 * darkAlpha) / total),
-			int(std::min(160., total))));
+			int(std::min(160., total)));
+	}
+	const auto strength = std::min(1., std::max(double(pulse(position)) * 0.8, _redBoost * 0.9)
+		+ (inChorus(position) ? 0.12 : 0.)
+		+ (alarm() ? 0.2 : 0.));
+	if (!_minimalQuality && strength > (_lowQuality ? 0.3 : 0.05)) {
+		result.glow = strength;
+	}
+	return result;
+}
+
+void LyricsWindow::paintBackground(QPainter &p, std::int64_t position) {
+	const auto layers = backdropState(position);
+	_stats.lightFrames += (layers.light > 0.) ? 1 : 0;
+	_stats.tintFrames += (layers.tint.alpha() > 0) ? 1 : 0;
+	_stats.glowFrames += (layers.glow > 0.) ? 1 : 0;
+	// With the video card on, the background and its three layers are composed under this painter.
+	const auto painted = !_gpuActive;
+	if (painted) {
+		p.drawPixmap(0, 0, _backgroundCache);
+	}
+	p.save();
+	if (painted && layers.light > 0.) {
+		p.setOpacity(layers.light);
+		p.drawPixmap(0, 0, _lightCache);
+		p.setOpacity(1.);
+	}
+	if (painted && layers.tint.alpha() > 0) {
+		p.fillRect(rect(), layers.tint);
 	}
 	if (_moodDark > 0.05) {
 		if (!_lowQuality) {
@@ -2211,14 +2364,68 @@ void LyricsWindow::paintBackground(QPainter &p, std::int64_t position) {
 		}
 	}
 	p.restore();
-	const auto strength = std::min(1., std::max(double(pulse(position)) * 0.8, _redBoost * 0.9)
-		+ (inChorus(position) ? 0.12 : 0.)
-		+ (alarm() ? 0.2 : 0.));
-	if (strength > (_lowQuality ? 0.3 : 0.05)) {
+	if (painted && layers.glow > 0.) {
 		p.save();
-		p.setOpacity(strength);
+		p.setOpacity(layers.glow);
 		p.drawPixmap(0, 0, _glowCache);
 		p.restore();
+	}
+}
+
+void LyricsWindow::createGpu() {
+	if (_gpu || !KStyle().gpu) {
+		return;
+	}
+	_gpu = LyricsBackdrop::Create(this, [=] { return backdropState(position()); });
+	if (!_gpu) {
+		LOG(("Karaoke GPU: not available here, the painter stays."));
+		return;
+	}
+	// Both children pass the mouse through, so the window keeps handling it as before.
+	_gpu->widget()->setAttribute(Qt::WA_TransparentForMouseEvents);
+	_gpu->widget()->hide();
+	_gpuOverlay = Ui::CreateChild<Ui::RpWidget>(this);
+	_gpuOverlay->setAttribute(Qt::WA_TransparentForMouseEvents);
+	_gpuOverlay->hide();
+	_gpuOverlay->paintRequest(
+	) | rpl::on_next([=](QRect) {
+		auto p = QPainter(_gpuOverlay.data());
+		paintFrame(p);
+	}, _gpuOverlay->lifetime());
+	if (!_backgroundCache.isNull()) {
+		_gpu->setImages(_backgroundCache.toImage(), _lightCache.toImage(), _glowCache.toImage());
+	}
+}
+
+void LyricsWindow::syncGpu() {
+	// WHY: the show and hide transitions blend the scene with what is behind it, which only the painter can do.
+	const auto active = _gpu
+		&& _gpuOverlay
+		&& !_gpu->failed()
+		&& KStyle().gpu
+		&& _shown
+		&& !_showAnimation.animating();
+	if (_gpu) {
+		_gpu->widget()->setGeometry(rect());
+		_gpu->widget()->setVisible(active);
+	}
+	if (_gpuOverlay) {
+		_gpuOverlay->setGeometry(rect());
+		_gpuOverlay->setVisible(active);
+		_gpuOverlay->raise();
+	}
+	if (_gpuActive != active) {
+		_gpuActive = active;
+		LOG(("Karaoke GPU: backdrop %1.").arg(active ? u"on"_q : u"off"_q));
+		requestFrame();
+	}
+}
+
+void LyricsWindow::requestFrame() {
+	update();
+	// WHY: the backdrop is a texture of its own, and Qt renders it again only on its own update.
+	if (_gpuActive) {
+		_gpu->widget()->update();
 	}
 }
 
@@ -2264,6 +2471,7 @@ void LyricsWindow::paintGlass(QPainter &p, const QRectF &rect, std::int64_t posi
 		}
 	}
 	if (!cached) {
+		const auto rebuild = RebuildTimer(_stats.rebuild, _stats.rebuilds);
 		const auto ratio = style::DevicePixelRatio();
 		auto image = QImage(rect.size().toSize() * ratio, QImage::Format_ARGB32_Premultiplied);
 		image.setDevicePixelRatio(ratio);
@@ -2673,16 +2881,10 @@ void LyricsWindow::paintNowCard(QPainter &p, std::int64_t position) {
 	if (KStyle().coverGlass) {
 		paintGlass(p, rect, position);
 		paintCardContent(p, rect, position);
-	} else if (source.isNull()) {
-		auto path = QPainterPath();
-		path.addRoundedRect(rect, radius, radius);
-		p.save();
-		p.setClipPath(path);
-		paintGeneratedArt(p, rect);
-		paintCardContent(p, rect, position);
-		p.restore();
 	} else {
-		if (_cardArt.isNull()) {
+		// WHY: a clip path on the window painter slowed every primitive of the card, so both cases go off-screen.
+		const auto generated = source.isNull();
+		if (!generated && _cardArt.isNull()) {
 			buildCardArt();
 		}
 		const auto ratio = style::DevicePixelRatio();
@@ -2706,16 +2908,20 @@ void LyricsWindow::paintNowCard(QPainter &p, std::int64_t position) {
 		{
 			auto q = QPainter(&_cardFrame);
 			q.setRenderHint(QPainter::Antialiasing);
-			const auto t = crl::now() / 1000.;
-			const auto marginX = (_cardArt.width() - frameSize.width()) / 2.;
-			const auto marginY = (_cardArt.height() - frameSize.height()) / 2.;
-			const auto dx = int(std::lround(marginX + (_lowQuality ? 0. : std::sin(t / 9.) * marginX * 0.8)));
-			const auto dy = int(std::lround(marginY + (_lowQuality ? 0. : std::cos(t / 11.) * marginY * 0.5)));
 			const auto local = QRectF(QPointF(), QSizeF(frameSize) / ratio);
-			q.drawPixmap(local, _cardArt, QRectF(dx, dy, frameSize.width(), frameSize.height()));
-			const auto beat = pulse(position);
-			if (beat > 0.02 && !_lowQuality) {
-				q.fillRect(local, QColor(255, 255, 255, int(22 * beat)));
+			if (generated) {
+				paintGeneratedArt(q, local);
+			} else {
+				const auto t = crl::now() / 1000.;
+				const auto marginX = (_cardArt.width() - frameSize.width()) / 2.;
+				const auto marginY = (_cardArt.height() - frameSize.height()) / 2.;
+				const auto dx = int(std::lround(marginX + (_lowQuality ? 0. : std::sin(t / 9.) * marginX * 0.8)));
+				const auto dy = int(std::lround(marginY + (_lowQuality ? 0. : std::cos(t / 11.) * marginY * 0.5)));
+				q.drawPixmap(local, _cardArt, QRectF(dx, dy, frameSize.width(), frameSize.height()));
+				const auto beat = pulse(position);
+				if (beat > 0.02 && !_lowQuality) {
+					q.fillRect(local, QColor(255, 255, 255, int(22 * beat)));
+				}
 			}
 			paintCardContent(q, local, position);
 			q.setCompositionMode(QPainter::CompositionMode_DestinationIn);
@@ -4762,7 +4968,7 @@ void LyricsWindow::paintSceneWidget(QPainter &p, bool left, const QRectF &rect, 
 		const auto size = rect.size().toSize() * ratio;
 		auto &frame = _widgetFrames[side];
 		const auto now = crl::now();
-		const auto interval = _lowQuality ? crl::time(45) : crl::time(30);
+		const auto interval = _minimalQuality ? crl::time(66) : _lowQuality ? crl::time(45) : crl::time(30);
 		const auto age = now - _widgetFrameAt[side];
 		const auto stale = (frame.size() != size) || (_widgetFrameKind[side] != kind);
 		// WHY: widgets animate slowly, so 30 fps is enough; the sides alternate
@@ -4789,6 +4995,7 @@ void LyricsWindow::paintSceneWidget(QPainter &p, bool left, const QRectF &rect, 
 		return;
 	}
 	if (_snapshotsAt != _sceneSwitchAt) {
+		const auto rebuild = RebuildTimer(_stats.rebuild, _stats.rebuilds);
 		_snapshotsAt = _sceneSwitchAt;
 		_snapshots[0] = snapshotWidget(_prevLeftWidget, _geometry.leftCard, position);
 		_snapshots[1] = snapshotWidget(_leftWidget, _geometry.leftCard, position);
@@ -4940,6 +5147,7 @@ void LyricsWindow::paintBloom(
 	const auto key = (std::uint64_t(std::uint32_t(seed)) << 32) | std::uint64_t(color.rgb());
 	auto i = _blooms.find(key);
 	if (i == _blooms.end()) {
+		const auto rebuild = RebuildTimer(_stats.rebuild, _stats.rebuilds);
 		const auto ratio = style::DevicePixelRatio();
 		const auto width = QFontMetricsF(_font).horizontalAdvance(text) + 2 * pad;
 		const auto height = _rowHeight + 2 * pad;

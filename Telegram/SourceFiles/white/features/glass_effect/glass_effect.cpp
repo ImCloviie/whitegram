@@ -75,6 +75,23 @@ struct Entry {
 		{ "historyComposeButtonBg", &st::historyComposeButtonBg, Kind::Base },
 		{ "titleButtonBg", &st::titleButtonBg, Kind::Base },
 		{ "titleButtonBgActive", &st::titleButtonBgActive, Kind::Base },
+		// The close button keeps own copies of these colors.
+		{ "titleButtonCloseBg", &st::titleButtonCloseBg, Kind::Base },
+		{
+			"titleButtonCloseBgActive",
+			&st::titleButtonCloseBgActive,
+			Kind::Base,
+		},
+		{
+			"titleButtonCloseBgOver",
+			&st::titleButtonCloseBgOver,
+			Kind::Hover,
+		},
+		{
+			"titleButtonCloseBgActiveOver",
+			&st::titleButtonCloseBgActiveOver,
+			Kind::Hover,
+		},
 		{ "filterInputInactiveBg", &st::filterInputInactiveBg, Kind::Hover },
 		{ "filterInputActiveBg", &st::filterInputActiveBg, Kind::Hover },
 		{

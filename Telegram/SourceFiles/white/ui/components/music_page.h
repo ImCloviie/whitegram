@@ -79,6 +79,7 @@ private:
 		Rename,
 		Delete,
 		Retry,
+		InstallYtDlp,
 		NowPrevious,
 		NowPlay,
 		NowNext,

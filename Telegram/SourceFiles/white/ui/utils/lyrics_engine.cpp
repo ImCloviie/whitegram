@@ -1192,6 +1192,19 @@ Data LoadSidecar(const QString &audioPath) {
 	return {};
 }
 
+namespace {
+
+// WHY: a line that starts after both the catalogue length and the file end is another recording; no shift fixes that.
+bool HasForeignTiming(const Data &data, int durationSec) {
+	if (!data.synced || data.lines.empty() || data.sourceDurationMs <= 0) {
+		return false;
+	}
+	const auto limit = std::max(std::int64_t(durationSec) * 1000, data.sourceDurationMs);
+	return data.lines.back().ms > limit + 2000;
+}
+
+} // namespace
+
 Data FetchExact(
 	const QString &wantArtist,
 	const QString &wantTitle,
@@ -1299,15 +1312,28 @@ Data FetchExact(
 			candidates = LrclibSearch(wantTitle, timeoutMs);
 		}
 		auto best = (const Candidate*)nullptr;
+		auto stretched = (const Candidate*)nullptr;
 		auto plainText = QString();
+		// A catalogue entry can state one length and carry the timing of a longer recording.
+		const auto fits = [&](const Candidate &c) {
+			const auto lines = ParseLrc(c.synced);
+			const auto limit = std::max(durationSec * 1000., c.duration * 1000.);
+			return !lines.empty() && (limit <= 0. || lines.back().ms <= limit + 2000.);
+		};
 		for (const auto &c : candidates) {
 			if (!TitleMatches(c.title, wantTitle) || !ArtistMatches(c.artist, wantArtist)) {
 				continue;
 			}
 			const auto ratio = (durationSec > 0 && c.duration > 0.) ? (c.duration / durationSec) : 1.;
 			if (!c.synced.trimmed().isEmpty() && std::abs(ratio - 1.) <= 0.06
-				&& (!best || std::abs(c.duration - durationSec) < std::abs(best->duration - durationSec))) {
+				&& (!best || std::abs(c.duration - durationSec) < std::abs(best->duration - durationSec))
+				&& fits(c)) {
 				best = &c;
+			}
+			// WHY: a copy played faster or slower keeps the order and the relative pace of its lines.
+			if (!stretched && !c.synced.trimmed().isEmpty()
+				&& std::abs(ratio - 1.) > 0.06 && ratio >= 0.7 && ratio <= 1.45) {
+				stretched = &c;
 			}
 			if (plainText.isEmpty()) {
 				plainText = c.plain.trimmed();
@@ -1327,8 +1353,22 @@ Data FetchExact(
 				other.sourceDurationMs = std::int64_t(best->duration * 1000.);
 				result = std::move(other);
 			}
-		} else if (!result.hasData) {
-			result = PlainData(plainText, u"lrclib (другая версия)"_q);
+		} else {
+			if (stretched) {
+				auto other = FromLrcText(stretched->synced, QString());
+				if (other.synced) {
+					Retime(other, durationSec / stretched->duration, 0);
+					other.rescaled = true;
+					other.source = u"lrclib (другая скорость)"_q;
+					other.sourceDurationMs = std::int64_t(durationSec) * 1000;
+					LOG(("Karaoke sync: lrclib timing is for %1 s, the file is %2 s, stretched to fit"
+						).arg(stretched->duration).arg(durationSec));
+					result = std::move(other);
+				}
+			}
+			if (!result.hasData) {
+				result = PlainData(plainText, u"lrclib (другая версия)"_q);
+			}
 		}
 	}
 	if (!result.hasData && lrclib) {
@@ -1347,6 +1387,17 @@ Data FetchExact(
 		if (!result.hasData) {
 			result = PlainData(fallback, u"lyrics.ovh"_q);
 		}
+	}
+	if (HasForeignTiming(result, durationSec)) {
+		LOG(("Karaoke sync: timing from %1 runs to %2 s, the file is %3 s, words only"
+			).arg(result.source).arg(result.lines.back().ms / 1000).arg(durationSec));
+		auto rows = QStringList();
+		for (const auto &line : result.lines) {
+			rows.push_back(line.text);
+		}
+		const auto source = result.source;
+		result = FromLrcText(QString(), rows.join(QChar(u'\n')));
+		result.source = source;
 	}
 	if (result.hasData && !result.synced) {
 		auto donor = LrcCxDonor(wantArtist, wantTitle, result, timeoutMs);
@@ -1392,6 +1443,7 @@ QJsonObject SerializeData(const Data &data) {
 		{ u"source"_q, data.source },
 		{ u"plain"_q, data.plain },
 		{ u"sourceDuration"_q, double(data.sourceDurationMs) },
+		{ u"rescaled"_q, data.rescaled },
 		{ u"lines"_q, lines },
 	};
 }
@@ -1408,6 +1460,11 @@ std::optional<Data> DeserializeData(const QJsonObject &object) {
 	data.source = object.value(u"source"_q).toString();
 	data.plain = object.value(u"plain"_q).toString();
 	data.sourceDurationMs = std::int64_t(object.value(u"sourceDuration"_q).toDouble());
+	// An entry written before speed matching kept only the words of a faster or slower copy, so it is fetched again.
+	if (!object.contains(u"rescaled"_q) && !data.synced && data.source == u"lrclib (другая версия)"_q) {
+		return std::nullopt;
+	}
+	data.rescaled = object.value(u"rescaled"_q).toBool();
 	for (const auto &value : object.value(u"lines"_q).toArray()) {
 		const auto o = value.toObject();
 		auto line = Line();
@@ -1448,7 +1505,9 @@ Data FetchCachedSync(const QString &artist, const QString &title, int durationSe
 	const auto path = DiskCachePath(key);
 	auto file = QFile(path);
 	if (file.open(QIODevice::ReadOnly)) {
-		if (auto stored = DeserializeData(QJsonDocument::fromJson(file.readAll()).object())) {
+		// A stored entry with foreign timing counts as a miss, so it is fetched and written again.
+		auto stored = DeserializeData(QJsonDocument::fromJson(file.readAll()).object());
+		if (stored && !HasForeignTiming(*stored, durationSec)) {
 			const auto lock = QMutexLocker(&CacheMutex());
 			Cache().insert(key, new Data(*stored));
 			return std::move(*stored);
@@ -1466,6 +1525,20 @@ Data FetchCachedSync(const QString &artist, const QString &title, int durationSe
 	const auto lock = QMutexLocker(&CacheMutex());
 	Cache().insert(key, new Data(data));
 	return data;
+}
+
+void Retime(Data &data, double scale, std::int64_t shiftMs) {
+	const auto at = [&](std::int64_t ms) {
+		return std::max<std::int64_t>(0, std::int64_t(std::llround(ms * scale)) + shiftMs);
+	};
+	for (auto &line : data.lines) {
+		line.ms = at(line.ms);
+		line.endMs = std::max(line.ms, at(line.endMs));
+		for (auto &word : line.words) {
+			word.startMs = at(word.startMs);
+			word.endMs = std::max(word.startMs, at(word.endMs));
+		}
+	}
 }
 
 int ActiveLineIndex(const Data &data, std::int64_t positionMs) {

@@ -39,7 +39,11 @@ struct Data {
 	bool autoSynced = false;
 	int revision = 0;
 	std::int64_t sourceDurationMs = 0; // length of the recording the timing was made for
+	bool rescaled = false; // timing stretched from a recording of another speed, a guess until the voice confirms it
 };
+
+// Multiplies every time by scale, then adds shiftMs; for timed lyrics only.
+void Retime(Data &data, double scale, std::int64_t shiftMs);
 
 [[nodiscard]] std::vector<Line> ParseLrc(const QString &lrc);
 // LRC/Enhanced LRC, SubRip and WebVTT sidecars use the audio file's basename.

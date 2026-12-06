@@ -31,6 +31,8 @@ struct KaraokeStyle {
 	bool toasts = true;
 	bool particles = true;
 	bool centered = false;
+	// The video card composes the background layers; off until it is proven on testers' machines.
+	bool gpu = false;
 
 	bool refraction = true;
 	bool rim = true;

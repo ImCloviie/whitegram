@@ -52,6 +52,7 @@ struct State {
 	flag("toasts", result.toasts);
 	flag("particles", result.particles);
 	flag("centered", result.centered);
+	flag("gpu", result.gpu);
 	flag("refraction", result.refraction);
 	flag("rim", result.rim);
 	number("glassTint", result.glassTint, 0, 40);
@@ -83,6 +84,7 @@ struct State {
 		{ u"toasts"_q, style.toasts },
 		{ u"particles"_q, style.particles },
 		{ u"centered"_q, style.centered },
+		{ u"gpu"_q, style.gpu },
 		{ u"refraction"_q, style.refraction },
 		{ u"rim"_q, style.rim },
 		{ u"glassTint"_q, style.glassTint },

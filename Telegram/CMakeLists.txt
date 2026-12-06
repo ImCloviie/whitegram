@@ -279,6 +279,8 @@ set(ayugram_files
         white/ui/components/music_page.h
         white/ui/components/lyrics_pictograms.cpp
         white/ui/components/lyrics_pictograms.h
+        white/ui/components/lyrics_backdrop_gpu.cpp
+        white/ui/components/lyrics_backdrop_gpu.h
         white/ui/components/lyrics_window.cpp
         white/ui/components/lyrics_window.h
         white/ui/components/saved_music.cpp
@@ -290,8 +292,12 @@ set(ayugram_files
         white/libs/sqlite/sqlite3.c
         white/libs/sqlite/sqlite3.h
         white/libs/sqlite/sqlite_orm.h
+        white/features/eye_background/eye_audio.cpp
+        white/features/eye_background/eye_audio.h
         white/features/eye_background/eye_background.cpp
         white/features/eye_background/eye_background.h
+        white/features/eye_background/eye_violet.cpp
+        white/features/eye_background/eye_violet.h
         white/features/glass_effect/glass_effect.cpp
         white/features/glass_effect/glass_effect.h
         white/features/streamer_mode/platform/linux/streamer_mode_linux.cpp
@@ -363,6 +369,8 @@ set(ayugram_files
         white/features/music/karaoke_style.h
         white/features/music/music_service.cpp
         white/features/music/music_service.h
+        white/features/music/ytdlp.cpp
+        white/features/music/ytdlp.h
         white/features/whitegram_backend/whitegram_backend.cpp
         white/features/whitegram_backend/whitegram_backend.h
         white/features/whitegram_e2ee/whitegram_e2ee.cpp

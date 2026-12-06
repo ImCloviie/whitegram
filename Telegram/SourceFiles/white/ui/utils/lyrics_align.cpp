@@ -325,6 +325,114 @@ bool AutoSync(Data &data, const Curves &c) {
 	return true;
 }
 
+std::vector<double> VoicePrefix(const Curves &c) {
+	auto prefix = std::vector<double>(c.count + 1, 0.);
+	for (auto f = 0; f != c.count; ++f) {
+		prefix[f + 1] = prefix[f] + c.voiceAt(f);
+	}
+	return prefix;
+}
+
+// A sung line starts where the voice rises and a syllable attacks.
+double VoiceMatch(
+		const Data &data,
+		const Curves &c,
+		const std::vector<double> &prefix,
+		std::int64_t durationMs,
+		double scale,
+		std::int64_t shift) {
+	const auto mean = [&](std::int64_t from, std::int64_t till) {
+		const auto a = c.frameOf(from);
+		const auto b = std::max(a + 1, c.frameOf(till));
+		return (prefix[std::min(b, c.count)] - prefix[a]) / std::max(1, b - a);
+	};
+	const auto placed = [&](std::int64_t ms) {
+		return std::int64_t(std::llround(ms * scale));
+	};
+	auto total = 0.;
+	auto counted = 0;
+	for (auto i = 0; i != int(data.lines.size()); ++i) {
+		const auto start = placed(data.lines[i].ms);
+		const auto at = start + shift;
+		if (at < 600 || at > durationMs - 1000) {
+			continue;
+		}
+		const auto next = (i + 1 < int(data.lines.size())) ? placed(data.lines[i + 1].ms) : start + 3000;
+		const auto span = std::clamp<std::int64_t>(next - start, 300, 1200);
+		auto attack = 0.f;
+		for (auto f = c.frameOf(at - 80); f <= c.frameOf(at + 80); ++f) {
+			attack = std::max(attack, c.syllableAt(f));
+		}
+		total += (mean(at, at + span) - mean(at - 500, at)) + 0.5 * attack;
+		++counted;
+	}
+	return counted ? total / counted : 0.;
+}
+
+// WHY: timing stretched from a recording of another length is a guess, so the voice has to confirm it.
+AlignReport FitSpeed(Data &data, const Curves &c, std::int64_t durationMs) {
+	struct Fit {
+		double match = -1e9;
+		double scale = 1.;
+		std::int64_t shift = 0;
+	};
+	const auto prefix = VoicePrefix(c);
+	const auto step = std::max<std::int64_t>(20, std::int64_t(std::lround(c.frameMs)));
+	// Catalogue and file lengths are whole seconds and differ between entries, so the speed is known to a few percent.
+	const auto search = [&](std::int64_t center) {
+		auto best = Fit();
+		for (auto k = -20; k <= 20; ++k) {
+			const auto scale = 1. + k * 0.002;
+			for (auto shift = center - 1500; shift <= center + 1500; shift += step) {
+				const auto match = VoiceMatch(data, c, prefix, durationMs, scale, shift);
+				if (match > best.match) {
+					best = Fit{ match, scale, shift };
+				}
+			}
+		}
+		return best;
+	};
+	const auto fit = search(0);
+	// Far shifts cannot be right, so the best match of each one shows what chance alone scores.
+	auto chance = 0.;
+	auto chanceBest = -1e9;
+	const auto wrong = { -17000, -13000, -9000, -5000, 5000, 9000, 13000, 17000 };
+	for (const auto center : wrong) {
+		const auto match = search(center).match;
+		chance += match / wrong.size();
+		chanceBest = std::max(chanceBest, match);
+	}
+	const auto lead = fit.match - chance;
+	// shortcut: both limits are reasoned, not measured on real tracks; tune them from the log line below.
+	const auto confirmed = (lead >= 0.03) && (lead >= 1.5 * (chanceBest - chance));
+	LOG(("Karaoke sync: stretched timing %1, speed x%2, shift %3 ms, match %4 against chance %5 to %6"
+		).arg(confirmed ? u"confirmed"_q : u"rejected"_q
+		).arg(fit.scale, 0, 'f', 3
+		).arg(fit.shift
+		).arg(fit.match, 0, 'f', 3
+		).arg(chance, 0, 'f', 3
+		).arg(chanceBest, 0, 'f', 3));
+	auto report = AlignReport();
+	report.changed = true;
+	if (confirmed) {
+		Retime(data, fit.scale, fit.shift);
+		report.scale = fit.scale;
+		report.offsetMs = fit.shift;
+	} else {
+		for (auto &line : data.lines) {
+			line.ms = -1;
+			line.endMs = 0;
+			line.words.clear();
+		}
+		data.synced = false;
+		data.wordSynced = false;
+		data.rescaled = false;
+		data.sourceDurationMs = 0;
+	}
+	++data.revision;
+	return report;
+}
+
 } // namespace
 
 AlignReport Align(Data &data, const Analysis::Result &analysis) {
@@ -374,35 +482,16 @@ AlignReport AlignOffset(Data &data, const Analysis::Result &analysis) {
 		.frameMs = analysis.frameMs,
 		.count = int(analysis.voice.size()),
 	};
-	auto prefix = std::vector<double>(c.count + 1, 0.);
-	for (auto f = 0; f != c.count; ++f) {
-		prefix[f + 1] = prefix[f] + c.voiceAt(f);
-	}
-	const auto mean = [&](std::int64_t from, std::int64_t till) {
-		const auto a = c.frameOf(from);
-		const auto b = std::max(a + 1, c.frameOf(till));
-		return (prefix[std::min(b, c.count)] - prefix[a]) / std::max(1, b - a);
-	};
-	// A sung line starts where the voice rises and a syllable attacks.
-	const auto score = [&](std::int64_t shift) {
-		auto total = 0.;
-		auto counted = 0;
-		for (auto i = 0; i != int(data.lines.size()); ++i) {
-			const auto &line = data.lines[i];
-			const auto at = line.ms + shift;
-			if (at < 600 || at > analysis.durationMs - 1000) {
-				continue;
-			}
-			const auto next = (i + 1 < int(data.lines.size())) ? data.lines[i + 1].ms : line.ms + 3000;
-			const auto span = std::clamp<std::int64_t>(next - line.ms, 300, 1200);
-			auto attack = 0.f;
-			for (auto f = c.frameOf(at - 80); f <= c.frameOf(at + 80); ++f) {
-				attack = std::max(attack, c.syllableAt(f));
-			}
-			total += (mean(at, at + span) - mean(at - 500, at)) + 0.5 * attack;
-			++counted;
+	if (data.rescaled) {
+		report = FitSpeed(data, c, analysis.durationMs);
+		if (report.scale <= 0.) {
+			report.autoSynced = Align(data, analysis).autoSynced;
 		}
-		return counted ? total / counted : 0.;
+		return report;
+	}
+	const auto prefix = VoicePrefix(c);
+	const auto score = [&](std::int64_t shift) {
+		return VoiceMatch(data, c, prefix, analysis.durationMs, 1., shift);
 	};
 	const auto fileMs = analysis.durationMs;
 	const auto mismatch = (data.sourceDurationMs > 0 && fileMs > 0)
@@ -425,14 +514,34 @@ AlignReport AlignOffset(Data &data, const Analysis::Result &analysis) {
 	if (std::abs(best) < 200 || bestScore - base < std::max(needed, 0.25 * std::abs(base))) {
 		return report;
 	}
-	for (auto &line : data.lines) {
-		line.ms = std::max<std::int64_t>(0, line.ms + best);
-		line.endMs = std::max(line.ms, line.endMs + best);
-		for (auto &word : line.words) {
-			word.startMs = std::max<std::int64_t>(0, word.startMs + best);
-			word.endMs = std::max(word.startMs, word.endMs + best);
+	// WHY: on a dense mix the voice curve is noise, and the best of many shifts then wins by chance alone.
+	auto chance = 0.;
+	auto chanceBest = -1e9;
+	const auto wrong = { 5000, 9000, 13000, 17000 };
+	for (const auto distance : wrong) {
+		for (const auto sign : { -1, 1 }) {
+			const auto center = sign * (range + distance);
+			auto top = -1e9;
+			for (auto shift = center - 1500; shift <= center + 1500; shift += step) {
+				top = std::max(top, score(shift));
+			}
+			chance += top / (2 * wrong.size());
+			chanceBest = std::max(chanceBest, top);
 		}
 	}
+	const auto match = score(best);
+	// shortcut: the 1.5 limit is reasoned, not measured on real tracks; tune it from the log line below.
+	const auto real = (match - chance >= 1.5 * (chanceBest - chance));
+	LOG(("Karaoke sync: voice shift %1 ms %2, match %3 against chance %4 to %5"
+		).arg(best
+		).arg(real ? u"accepted"_q : u"rejected"_q
+		).arg(match, 0, 'f', 3
+		).arg(chance, 0, 'f', 3
+		).arg(chanceBest, 0, 'f', 3));
+	if (!real) {
+		return report;
+	}
+	Retime(data, 1., best);
 	++data.revision;
 	report.changed = true;
 	report.offsetMs = best;

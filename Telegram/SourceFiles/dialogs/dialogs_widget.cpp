@@ -189,6 +189,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "white/white_settings.h"
 #include "white/features/custom_archives/custom_archives.h"
 #include "white/ui/context_menu/context_menu.h"
+#include "white/features/privacy_blur/privacy_blur.h"
 #include "white/utils/telegram_helpers.h"
 #include "ui/widgets/popup_menu.h"
 #include "base/platform/base_platform_haptic.h"
@@ -458,6 +459,15 @@ Widget::Widget(
 , _searchTimer([=] { search(); })
 , _peerSearch(&controller->session(), Api::PeerSearch::Type::WithSponsored)
 , _singleMessageSearch(&controller->session()) {
+	// The search query and the names in the stories strip.
+	WhiteFeatures::PrivacyBlur::Watch(
+		_search.data(),
+		WhiteFeatures::PrivacyBlur::Part::ChatList);
+	if (_stories) {
+		WhiteFeatures::PrivacyBlur::Watch(
+			_stories.get(),
+			WhiteFeatures::PrivacyBlur::Part::ChatList);
+	}
 	const auto makeChildListShown = [](PeerId peerId, float64 shown) {
 		return InnerWidget::ChildListShown{ peerId, shown };
 	};

@@ -49,6 +49,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // AyuGram includes
 #include "white/white_settings.h"
 #include "white/features/message_shot/message_shot.h"
+#include "white/features/voice_transcribe/voice_transcribe.h"
 
 
 namespace HistoryView {
@@ -508,14 +509,17 @@ QSize Document::countOptimalSize() {
 		const auto session = &history->session();
 		const auto transcribes = &session->api().transcribes();
 		const auto media = _parent->data()->media();
+		const auto local = WhiteFeatures::VoiceTranscribe::Local();
 		if ((media && media->ttlSeconds())
 			|| IsHostedInstantViewMedia(_parent)
 			|| _realParent->isScheduled()
 			|| _realParent->isAdminLogEntry()
 			|| (!session->premium()
+				&& !local
 				&& !transcribes->freeFor(_realParent)
 				&& !transcribes->trialsSupport())
 			|| (!session->premium()
+				&& !local
 				&& _data->duration() > transcribes->trialsMaxLengthMs())) {
 			voice->transcribe = nullptr;
 			voice->transcribeText = {};
@@ -525,6 +529,8 @@ QSize Document::countOptimalSize() {
 				voice->transcribe = std::make_unique<TranscribeButton>(
 					_realParent,
 					false);
+				WhiteFeatures::VoiceTranscribe::ButtonShown(
+					_realParent);
 			}
 			const auto &entry = transcribes->entry(_realParent);
 			const auto update = [=] { repaint(); };
@@ -539,6 +545,9 @@ QSize Document::countOptimalSize() {
 					.colorizeUsingAlpha = true,
 				}
 				: Lottie::IconDescriptor();
+			const auto mark = entry.local
+				? WhiteFeatures::VoiceTranscribe::LocalMark()
+				: TextWithEntities();
 			auto text = (entry.requestId || !entry.shown)
 				? TextWithEntities()
 				: entry.toolong
@@ -548,7 +557,7 @@ QSize Document::countOptimalSize() {
 				: TextWithEntities{ entry.result }.append(
 					pending
 						? Ui::Text::LottieEmoji(descriptor)
-						: TextWithEntities());
+						: mark);
 			voice->transcribe->setOpened(
 				!text.empty(),
 				creating ? Fn<void()>() : update);
@@ -1100,7 +1109,12 @@ void Document::draw(
 	auto captiontop = bottom;
 	if (voice && !voice->transcribeText.isEmpty()) {
 		p.setPen(stm->historyTextFg);
+		const auto opacity = p.opacity();
+		const auto fade = WhiteFeatures::VoiceTranscribe::TextOpacity(
+			_realParent);
+		p.setOpacity(opacity * fade);
 		voice->transcribeText.draw(p, st::msgPadding.left(), bottom, captionw, style::al_left, 0, -1, selection);
+		p.setOpacity(opacity);
 		captiontop += voice->transcribeText.countHeight(captionw) + st::mediaCaptionSkip;
 		selection = HistoryView::UnshiftItemSelection(selection, voice->transcribeText);
 	}

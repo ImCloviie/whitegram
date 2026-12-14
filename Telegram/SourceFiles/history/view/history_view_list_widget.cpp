@@ -114,6 +114,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "white/features/filters/filters_cache_controller.h"
+#include "white/features/privacy_blur/privacy_blur.h"
 #include "white/utils/telegram_helpers.h"
 
 
@@ -616,6 +617,9 @@ ListWidget::ListWidget(
 		[=] { mouseActionUpdate(QCursor::pos()); setCursor(_cursor); },
 		[=] { return window()->isActiveWindow(); }) {
 	setAttribute(Qt::WA_AcceptTouchEvents);
+	WhiteFeatures::PrivacyBlur::Watch(
+		this,
+		WhiteFeatures::PrivacyBlur::Part::Messages);
 	setMouseTracking(true);
 	setAccessibleName(tr::lng_sr_message_list(tr::now));
 	if (const auto scroll = _delegate->listScrollArea()) {

@@ -41,6 +41,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_dialogs.h"
 #include "styles/style_info.h"
 
+// AyuGram includes
+#include "white/features/privacy_blur/privacy_blur.h"
+
 namespace HistoryView {
 namespace {
 
@@ -947,6 +950,13 @@ ComposeSearch::Inner::Inner(
 		})))
 , _apiSearch(history)
 , _calendarChat(history) {
+	// The query and the found messages; the back button stays sharp.
+	WhiteFeatures::PrivacyBlur::Watch(
+		_topBar.get(),
+		WhiteFeatures::PrivacyBlur::Part::Compose);
+	WhiteFeatures::PrivacyBlur::Watch(
+		_list.container.get(),
+		WhiteFeatures::PrivacyBlur::Part::Messages);
 	showAnimated();
 
 	rpl::combine(

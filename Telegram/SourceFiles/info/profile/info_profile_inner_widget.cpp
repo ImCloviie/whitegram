@@ -60,6 +60,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // AyuGram includes
 #include "white/white_settings.h"
 #include "white/features/custom_profile_background/custom_profile_background.h"
+#include "white/features/privacy_blur/privacy_blur.h"
 
 
 namespace Info {
@@ -141,6 +142,9 @@ InnerWidget::InnerWidget(
 , _sublist(_controller->key().sublist())
 , _savedMessages(_controller->key().savedMessages() != nullptr)
 , _content(setupContent(this, origin)) {
+	WhiteFeatures::PrivacyBlur::WatchAll(
+		this,
+		WhiteFeatures::PrivacyBlur::Part::ProfilePanel);
 	_content->heightValue(
 	) | rpl::on_next([this](int height) {
 		if (!_inResize) {
@@ -567,6 +571,9 @@ base::weak_qptr<Ui::RpWidget> InnerWidget::createPinnedToTop(
 		});
 	content->backRequest(
 	) | rpl::start_to_stream(_backClicks, content->lifetime());
+	WhiteFeatures::PrivacyBlur::Watch(
+		content,
+		WhiteFeatures::PrivacyBlur::Part::ProfilePanel);
 	content->setOnlineCount(_onlineCount.events());
 	if (_tabsHost) {
 		content->bindActiveTab(

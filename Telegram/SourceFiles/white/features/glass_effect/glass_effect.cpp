@@ -37,6 +37,15 @@
 namespace WhiteFeatures::GlassEffect {
 namespace {
 
+// The sharp copy for capture-only privacy blur is opaque: glass stays only with the eye.
+[[nodiscard]] bool GlassWanted() {
+	const auto &settings = WhiteSettings::getInstance();
+	return settings.glassEffect()
+		&& !(settings.privacyBlur()
+			&& settings.privacyBlurCaptureOnly()
+			&& !settings.eyeBackground());
+}
+
 constexpr auto kCrossfadeDuration = crl::time(480);
 constexpr auto kSliderApplyDelay = crl::time(30);
 constexpr auto kMinAlpha = 3;
@@ -284,7 +293,7 @@ public:
 	}
 
 	void sync(bool toggle) {
-		const auto enabled = WhiteSettings::getInstance().glassEffect();
+		const auto enabled = GlassWanted();
 		if (enabled && !allWindowsTranslucent()) {
 			// Opaque native windows can't become per-pixel translucent.
 			if (toggle) {
@@ -367,7 +376,7 @@ protected:
 			if (type == QEvent::WinIdChange) {
 				// The new native window has no accent policy yet.
 				window->setProperty(kBlurProperty, QVariant());
-			} else if (WhiteSettings::getInstance().glassEffect()
+			} else if (GlassWanted()
 				&& !paletteHoldsWritten()) {
 				// The startup theme may load without a palette notification.
 				_captured = false;
@@ -416,7 +425,7 @@ private:
 		const auto tint = _base.empty() ? st::windowBg->c : _base.front();
 		SetBlurBehind(
 			window,
-			settings.glassEffect() && settings.glassBlur(),
+			GlassWanted() && settings.glassBlur(),
 			tint,
 			settings.glassBlurStrength(),
 			settings.glassPlainBlur());
@@ -473,7 +482,7 @@ private:
 
 	void applyPalette() {
 		const auto &settings = WhiteSettings::getInstance();
-		const auto enabled = settings.glassEffect()
+		const auto enabled = GlassWanted()
 			&& allWindowsTranslucent();
 		const auto &entries = Entries();
 		const auto count = int(entries.size());
@@ -775,7 +784,11 @@ Controller *Instance() {
 } // namespace
 
 bool CreateTranslucent() {
-	return WhiteSettings::getInstance().glassEffect();
+	// Windows 10 can't hide a DirectComposition (glass) window from capture.
+	static const auto streamerOnWindows10 = WhiteSettings::getInstance()
+		.streamerMode()
+		&& (QOperatingSystemVersion::current().microVersion() < 22000);
+	return WhiteSettings::getInstance().glassEffect() && !streamerOnWindows10;
 }
 
 double BackgroundOpacity() {

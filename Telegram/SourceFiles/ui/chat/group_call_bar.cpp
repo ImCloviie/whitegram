@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/shadow.h"
 #include "ui/painter.h"
+#include "white/features/privacy_blur/privacy_blur.h"
 
 #include "styles/style_calls.h"
 #include "styles/style_chat.h"
@@ -213,6 +214,10 @@ void GroupCallBar::refreshScheduledProcess() {
 }
 
 void GroupCallBar::setupInner() {
+	// Call title and member photos; the join button stays sharp.
+	WhiteFeatures::PrivacyBlur::Watch(
+		_inner.get(),
+		WhiteFeatures::PrivacyBlur::Part::ChatTitle);
 	_inner->resize(0, st::historyReplyHeight);
 	_inner->paintRequest(
 	) | rpl::on_next([=](QRect rect) {

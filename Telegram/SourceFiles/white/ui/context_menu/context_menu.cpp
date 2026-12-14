@@ -12,6 +12,7 @@
 #include "api/api_sending.h"
 #include "white/white_settings.h"
 #include "white/white_state.h"
+#include "white/features/chat_replay/chat_replay_window.h"
 #include "white/features/custom_archives/custom_archives.h"
 #include "white/ui/settings/custom_archives_box.h"
 
@@ -40,6 +41,7 @@
 #include "history/history_item_components.h"
 #include "history/view/history_view_context_menu.h"
 #include "history/view/history_view_element.h"
+#include "lang/lang_instance.h"
 #include "main/main_session.h"
 #include "main/session/send_as_peers.h"
 #include "styles/style_white_icons.h"
@@ -1189,6 +1191,85 @@ void AddCreateFilterAction(not_null<Ui::PopupMenu*> menu,
 			controller->show(Settings::RegexEditBox(&filter, {}, getDialogIdFromPeer(item->history()->peer), true));
 		},
 		&st::menuIconAddToFolder);
+}
+
+namespace {
+
+namespace Replay = WhiteFeatures::ChatReplay;
+
+[[nodiscard]] QString ReplayText(const char *russian, const char *english) {
+	const auto ru = Lang::GetInstance().id().startsWith(u"ru"_q);
+	return QString::fromUtf8(ru ? russian : english);
+}
+
+[[nodiscard]] bool Replayable(not_null<HistoryItem*> item) {
+	return item->isRegular() && !item->isService();
+}
+
+} // namespace
+
+void AddReplayFromAction(not_null<Ui::PopupMenu*> menu, HistoryItem *item) {
+	if (!item || !Replayable(item)) {
+		return;
+	}
+	const auto session = &item->history()->session();
+	const auto id = item->fullId();
+	menu->addAction(
+		ReplayText("Реплей отсюда", "Replay from here"),
+		[=] {
+			const auto found = session->data().message(id);
+			const auto window = session->tryResolveWindow();
+			if (found && window) {
+				Replay::ShowFrom(window, found);
+			}
+		},
+		&st::menuIconRestore);
+}
+
+void AddReplaySelectedAction(
+		not_null<Ui::PopupMenu*> menu,
+		not_null<Window::SessionController*> controller,
+		const MessageIdsList &ids) {
+	if (ids.size() < 2) {
+		return;
+	}
+	const auto weak = base::make_weak(controller);
+	menu->addAction(
+		ReplayText("Реплей выделенных", "Replay selected"),
+		[=] {
+			const auto window = weak.get();
+			if (!window) {
+				return;
+			}
+			auto items = std::vector<not_null<HistoryItem*>>();
+			for (const auto &id : ids) {
+				const auto data = &window->session().data();
+				const auto item = data->message(id);
+				if (item && Replayable(item)) {
+					items.push_back(item);
+				}
+			}
+			Replay::ShowItems(window, std::move(items));
+		},
+		&st::menuIconRestore);
+}
+
+void AddChatReplayAction(
+		Data::Thread *thread,
+		not_null<Window::SessionController*> controller,
+		const Window::PeerMenuCallback &addCallback) {
+	if (!thread) {
+		return;
+	}
+	const auto weak = base::make_weak(thread);
+	addCallback(
+		ReplayText("Реплей чата", "Chat replay"),
+		[=] {
+			if (const auto strong = weak.get()) {
+				Replay::ShowLast(controller, strong);
+			}
+		},
+		&st::menuIconRestore);
 }
 
 } // namespace AyuUi

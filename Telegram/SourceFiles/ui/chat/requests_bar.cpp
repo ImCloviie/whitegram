@@ -13,6 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/text_options.h"
 #include "ui/widgets/shadow.h"
 #include "ui/painter.h"
+#include "white/features/privacy_blur/privacy_blur.h"
 
 #include "styles/style_chat_helpers.h"
 #include "styles/style_info.h" // st::topBarArrowPadding, like TopBarWidget.
@@ -105,6 +106,10 @@ RequestsBar::RequestsBar(
 RequestsBar::~RequestsBar() = default;
 
 void RequestsBar::setupInner() {
+	// Names of who asks to join.
+	WhiteFeatures::PrivacyBlur::Watch(
+		_inner.get(),
+		WhiteFeatures::PrivacyBlur::Part::ChatTitle);
 	_inner->resize(0, st::historyRequestsHeight);
 	_inner->paintRequest(
 	) | rpl::on_next([=](QRect rect) {

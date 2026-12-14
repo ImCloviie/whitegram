@@ -72,6 +72,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "white/features/message_shot/message_shot.h"
+#include "white/features/voice_transcribe/voice_transcribe.h"
 
 
 namespace HistoryView {
@@ -2753,11 +2754,14 @@ void Gif::ensureTranscribeButton() const {
 		&& !_parent->data()->isAdminLogEntry()
 		&& (_parent->context() != Context::MediaEditor)
 		&& (_data->session().premium()
+			|| WhiteFeatures::VoiceTranscribe::Local()
 			|| _data->session().api().transcribes().trialsSupport())) {
 		if (!_transcribe) {
 			_transcribe = std::make_unique<TranscribeButton>(
 				_realParent,
 				true);
+			WhiteFeatures::VoiceTranscribe::ButtonShown(
+				_realParent);
 		}
 	} else {
 		_transcribe = nullptr;

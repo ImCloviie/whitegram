@@ -40,6 +40,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_chat_helpers.h" // style::GroupCallUserpics
 #include "styles/style_layers.h"
 
+// AyuGram includes
+#include "white/features/privacy_blur/privacy_blur.h"
+
 namespace Calls {
 
 enum class BarState {
@@ -279,6 +282,10 @@ TopBar::TopBar(
 	initControls();
 	resize(width(), st::callBarHeight);
 	setupInitialBrush();
+	// Who is in the call; mute and hang up stay sharp.
+	WhiteFeatures::PrivacyBlur::Watch(
+		this,
+		WhiteFeatures::PrivacyBlur::Part::ChatTitle);
 }
 
 void TopBar::setupInitialBrush() {

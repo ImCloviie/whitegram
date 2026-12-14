@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "white/features/whitegram_e2ee/whitegram_key_manager.h"
 #include "white/features/whitegram_e2ee/whitegram_view_once_box.h"
 #include "white/features/autocorrect/autocorrect.h"
+#include "white/features/privacy_blur/privacy_blur.h"
 #include "lang/lang_keys.h"
 #include "styles/style_boxes.h"
 #include "ui/widgets/fields/password_input.h"
@@ -395,6 +396,10 @@ FieldHeader::FieldHeader(
 	_updateEditTimeLeftDisplay.setCallback([=] { update(); });
 	resize(QSize(parent->width(), st::historyReplyHeight));
 	init();
+	// Reply, edit, forward and link preview text; the cancel button stays sharp.
+	WhiteFeatures::PrivacyBlur::Watch(
+		this,
+		WhiteFeatures::PrivacyBlur::Part::Compose);
 }
 
 void FieldHeader::setHistory(const SetHistoryArgs &args) {
@@ -3325,6 +3330,9 @@ void ComposeControls::initKeyHandler() {
 
 void ComposeControls::initField() {
 	_field->setMaxHeight(st::historyComposeFieldMaxHeight);
+	WhiteFeatures::PrivacyBlur::Watch(
+		_field,
+		WhiteFeatures::PrivacyBlur::Part::Compose);
 	updateSubmitSettings();
 	_field->submits(
 	) | rpl::on_next([=](Qt::KeyboardModifiers modifiers) {

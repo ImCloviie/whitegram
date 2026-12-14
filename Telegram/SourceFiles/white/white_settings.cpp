@@ -905,6 +905,11 @@ void WhiteSettings::validate() {
 	validateRange(_autocorrectAnimation, 0, AyuUiSettings::kCorrectionAnimationMax, defaults._autocorrectAnimation);
 	validateRange(_liveTranscribeAnimation, 0, AyuUiSettings::kTypingAnimationMax, defaults._liveTranscribeAnimation);
 	validateRange(_liveTranscribeShape, 0, 2, defaults._liveTranscribeShape);
+	validateRange(
+		_voiceTranscribeAutoLimit,
+		30,
+		300,
+		defaults._voiceTranscribeAutoLimit);
 	validateRange(_cryptoFiatCurrency, 0, 2, defaults._cryptoFiatCurrency);
 	validateRange(_cryptoChartDays, 1, 90, defaults._cryptoChartDays);
 
@@ -1488,6 +1493,30 @@ void WhiteSettings::setLiveTranscribeShape(int val) {
 	save();
 }
 
+void WhiteSettings::setVoiceTranscribeLocal(bool val) {
+	if (_voiceTranscribeLocal.current() == val) return;
+	_voiceTranscribeLocal = val;
+	save();
+}
+
+void WhiteSettings::setVoiceTranscribeAuto(bool val) {
+	if (_voiceTranscribeAuto.current() == val) return;
+	_voiceTranscribeAuto = val;
+	save();
+}
+
+void WhiteSettings::setVoiceTranscribeAutoLimit(int val) {
+	if (_voiceTranscribeAutoLimit.current() == val) return;
+	_voiceTranscribeAutoLimit = val;
+	save();
+}
+
+void WhiteSettings::setVoiceTranscribeLanguage(const QString &val) {
+	if (_voiceTranscribeLanguage.current() == val) return;
+	_voiceTranscribeLanguage = val;
+	save();
+}
+
 void WhiteSettings::setDetectCodeLanguage(bool val) {
 	if (_detectCodeLanguage.current() == val) return;
 	_detectCodeLanguage = val;
@@ -2030,6 +2059,12 @@ void to_json(nlohmann::json &j, const WhiteSettings &s) {
 		{"liveTranscribeLanguage", s._liveTranscribeLanguage.current()},
 		{"liveTranscribeAnimation", s._liveTranscribeAnimation.current()},
 		{"liveTranscribeShape", s._liveTranscribeShape.current()},
+		{"voiceTranscribeLocal", s._voiceTranscribeLocal.current()},
+		{"voiceTranscribeAuto", s._voiceTranscribeAuto.current()},
+		{"voiceTranscribeAutoLimit",
+			s._voiceTranscribeAutoLimit.current()},
+		{"voiceTranscribeLanguage",
+			s._voiceTranscribeLanguage.current()},
 		{"autocorrectAnimation", s._autocorrectAnimation.current()},
 		{"autocorrectAnimateWholeWord", s._autocorrectAnimateWholeWord.current()},
 		{"autocorrectExceptions", s._autocorrectExceptions.current()},
@@ -2116,6 +2151,11 @@ void to_json(nlohmann::json &j, const WhiteSettings &s) {
 		{"eyeViolet", s._eyeViolet.current()},
 		{"eyeMusic", s._eyeMusic.current()},
 		{"eyeMusicSystem", s._eyeMusicSystem.current()},
+		{"privacyBlur", s._privacyBlur.current()},
+		{"privacyBlurParts", s._privacyBlurParts.current()},
+		{"privacyBlurOnShare", s._privacyBlurOnShare.current()},
+		{"privacyBlurCaptureOnly", s._privacyBlurCaptureOnly.current()},
+		{"showPrivacyBlurToggleInDrawer", s._showPrivacyBlurToggleInDrawer.current()},
 		{"showCryptoInDrawer", s._showCryptoInDrawer.current()},
 		{"showSendBotInDrawer", s._showSendBotInDrawer.current()},
 		{"showBTC", s._showBTC.current()},
@@ -2306,6 +2346,18 @@ void from_json(const nlohmann::json &j, WhiteSettings &s) {
 		s._liveTranscribeEnabled = true;
 	}
 	s._liveTranscribeShape = j.value("liveTranscribeShape", defaults._liveTranscribeShape.current());
+	s._voiceTranscribeLocal = j.value(
+		"voiceTranscribeLocal",
+		defaults._voiceTranscribeLocal.current());
+	s._voiceTranscribeAuto = j.value(
+		"voiceTranscribeAuto",
+		defaults._voiceTranscribeAuto.current());
+	s._voiceTranscribeAutoLimit = j.value(
+		"voiceTranscribeAutoLimit",
+		defaults._voiceTranscribeAutoLimit.current());
+	s._voiceTranscribeLanguage = j.value(
+		"voiceTranscribeLanguage",
+		defaults._voiceTranscribeLanguage.current());
 	s._autocorrectAnimation = j.value("autocorrectAnimation", defaults._autocorrectAnimation.current());
 	s._autocorrectAnimateWholeWord = j.value("autocorrectAnimateWholeWord", defaults._autocorrectAnimateWholeWord.current());
 	s._autocorrectExceptions = j.value("autocorrectExceptions", std::vector<QString>{});
@@ -2551,6 +2603,19 @@ void from_json(const nlohmann::json &j, WhiteSettings &s) {
 	s._eyeMusicSystem = j.value(
 		"eyeMusicSystem",
 		defaults._eyeMusicSystem.current());
+	s._privacyBlur = j.value("privacyBlur", defaults._privacyBlur.current());
+	s._privacyBlurParts = j.value(
+		"privacyBlurParts",
+		defaults._privacyBlurParts.current());
+	s._privacyBlurOnShare = j.value(
+		"privacyBlurOnShare",
+		defaults._privacyBlurOnShare.current());
+	s._privacyBlurCaptureOnly = j.value(
+		"privacyBlurCaptureOnly",
+		defaults._privacyBlurCaptureOnly.current());
+	s._showPrivacyBlurToggleInDrawer = j.value(
+		"showPrivacyBlurToggleInDrawer",
+		defaults._showPrivacyBlurToggleInDrawer.current());
 
 	s._showCryptoInDrawer = j.value(
 		"showCryptoInDrawer",
@@ -2765,6 +2830,10 @@ void WhiteSettings::setShowGlassToggleInDrawer(bool val) {
 void WhiteSettings::setEyeBackground(bool val) {
 	if (_eyeBackground.current() == val) return;
 	_eyeBackground = val;
+	// Glass depends on it, see GlassWanted() in glass_effect.cpp.
+	if (_glassEffect.current() && _privacyBlur.current() && _privacyBlurCaptureOnly.current()) {
+		WhiteFeatures::GlassEffect::sync(true);
+	}
 	WhiteFeatures::EyeBackground::Sync();
 	save();
 }
@@ -2815,6 +2884,44 @@ void WhiteSettings::setEyeMusic(bool val) {
 void WhiteSettings::setEyeMusicSystem(bool val) {
 	if (_eyeMusicSystem.current() == val) return;
 	_eyeMusicSystem = val;
+	save();
+}
+
+void WhiteSettings::setPrivacyBlur(bool val) {
+	if (_privacyBlur.current() == val) return;
+	_privacyBlur = val;
+	// Glass depends on it, see GlassWanted() in glass_effect.cpp.
+	if (_glassEffect.current() && _privacyBlurCaptureOnly.current() && !_eyeBackground.current()) {
+		WhiteFeatures::GlassEffect::sync(true);
+	}
+	save();
+}
+
+void WhiteSettings::setPrivacyBlurParts(int val) {
+	if (_privacyBlurParts.current() == val) return;
+	_privacyBlurParts = val;
+	save();
+}
+
+void WhiteSettings::setPrivacyBlurOnShare(bool val) {
+	if (_privacyBlurOnShare.current() == val) return;
+	_privacyBlurOnShare = val;
+	save();
+}
+
+void WhiteSettings::setPrivacyBlurCaptureOnly(bool val) {
+	if (_privacyBlurCaptureOnly.current() == val) return;
+	_privacyBlurCaptureOnly = val;
+	// Glass depends on it, see GlassWanted() in glass_effect.cpp.
+	if (_glassEffect.current() && _privacyBlur.current() && !_eyeBackground.current()) {
+		WhiteFeatures::GlassEffect::sync(true);
+	}
+	save();
+}
+
+void WhiteSettings::setShowPrivacyBlurToggleInDrawer(bool val) {
+	if (_showPrivacyBlurToggleInDrawer.current() == val) return;
+	_showPrivacyBlurToggleInDrawer = val;
 	save();
 }
 

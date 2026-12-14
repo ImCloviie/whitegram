@@ -294,10 +294,20 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "white/features/message_shot/message_shot.h"
 #include "white/features/forward/white_forward.h"
 #include "white/features/autocorrect/autocorrect.h"
+#include "white/features/privacy_blur/privacy_blur.h"
 #include "boxes/abstract_box.h"
 
 
 namespace {
+
+// Reply, edit, forward and link preview text above the field, right of the icon.
+[[nodiscard]] QRect FieldBarTextRect(int width, int fieldTop) {
+	return QRect(
+		st::historyReplySkip,
+		fieldTop - st::historySendPadding - st::historyReplyHeight,
+		width - st::historyReplySkip,
+		st::historyReplyHeight);
+}
 
 constexpr auto kMessagesPerPageFirst = 30;
 constexpr auto kMessagesPerPage = 50;
@@ -661,6 +671,37 @@ HistoryWidget::HistoryWidget(
 	setupGiftToChannelButton();
 	setupDirectMessageButton();
 	_reportMessages->addClickHandler([=] { reportSelectedMessages(); });
+	WhiteFeatures::PrivacyBlur::Watch(
+		_field.data(),
+		WhiteFeatures::PrivacyBlur::Part::Compose);
+	// The field bar text gets a child of its own, so the blur reaches it; paintEvent() skips it.
+	const auto fieldBarText = Ui::CreateChild<Ui::RpWidget>(this);
+	fieldBarText->setAttribute(Qt::WA_TransparentForMouseEvents);
+	fieldBarText->lower();
+	rpl::combine(
+		sizeValue(),
+		_field->geometryValue()
+	) | rpl::on_next([=](QSize size, QRect field) {
+		fieldBarText->setGeometry(FieldBarTextRect(size.width(), field.y()));
+	}, fieldBarText->lifetime());
+	// The cancel button is shown exactly while the bar is.
+	_fieldBarCancel->shownValue(
+	) | rpl::on_next([=](bool shown) {
+		fieldBarText->setVisible(shown);
+	}, fieldBarText->lifetime());
+	fieldBarText->paintRequest(
+	) | rpl::on_next([=](QRect clip) {
+		if (_showAnimation || !_list || isSearching()) {
+			return;
+		}
+		auto p = Painter(fieldBarText);
+		const auto shift = fieldBarText->pos();
+		p.translate(-shift);
+		drawField(p, clip.translated(shift));
+	}, fieldBarText->lifetime());
+	WhiteFeatures::PrivacyBlur::Watch(
+		fieldBarText,
+		WhiteFeatures::PrivacyBlur::Part::Compose);
 	_field->submits(
 	) | rpl::on_next([=](Qt::KeyboardModifiers modifiers) {
 		sendWithModifiers(modifiers);
@@ -12248,6 +12289,11 @@ void HistoryWidget::paintEvent(QPaintEvent *e) {
 			|| _kbShown
 			|| _suggestOptions) {
 			if (!isSearching()) {
+				if (!_fieldBarCancel->isHidden()) {
+					// The bar text is painted by its blurred child, see the constructor.
+					p.setClipRegion(QRegion(clip)
+						- FieldBarTextRect(width(), _field->y()));
+				}
 				drawField(p, clip);
 			}
 		}

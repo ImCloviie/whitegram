@@ -357,6 +357,35 @@ void BuildDrawerElements(SectionBuilder &builder, WhiteSectionBuilder &white) {
 	});
 #endif
 
+	// Moved from the Whitegram page; the stored keys are the same.
+	white.addSettingToggle({
+		.id = u"whitegram/showGlassToggleInDrawer"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Эффект стекла"),
+			QString("Glass effect")),
+		.getter = &WhiteSettings::showGlassToggleInDrawer,
+		.setter = &WhiteSettings::setShowGlassToggleInDrawer,
+		.icon = { &st::menuIconChangeColors },
+	});
+	white.addSettingToggle({
+		.id = u"whitegram/showSendBotInDrawer"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("CryptoBot (@send)"),
+			QString("CryptoBot (@send)")),
+		.getter = &WhiteSettings::showSendBotInDrawer,
+		.setter = &WhiteSettings::setShowSendBotInDrawer,
+		.icon = { &st::menuIconSend },
+	});
+	white.addSettingToggle({
+		.id = u"whitegram/showPrivacyBlurToggleInDrawer"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Размытие личного"),
+			QString("Privacy blur")),
+		.getter = &WhiteSettings::showPrivacyBlurToggleInDrawer,
+		.setter = &WhiteSettings::setShowPrivacyBlurToggleInDrawer,
+		.icon = { &st::menuIconSpoiler },
+	});
+
 	builder.addSkip();
 }
 

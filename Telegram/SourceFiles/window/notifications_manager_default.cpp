@@ -51,6 +51,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // AyuGram includes
 #include "white/white_settings.h"
 #include "white/features/streamer_mode/streamer_mode.h"
+#include "white/features/privacy_blur/privacy_blur.h"
 #include "white/utils/telegram_helpers.h"
 
 
@@ -711,6 +712,9 @@ Notification::Notification(
 , _close(this, st::notifyClose)
 , _reply(this, tr::lng_notification_reply(), st::defaultBoxButton) {
 	_reply->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
+	WhiteFeatures::PrivacyBlur::Watch(
+		this,
+		WhiteFeatures::PrivacyBlur::Part::Notifications);
 
 	Lang::Updated(
 	) | rpl::on_next([=] {

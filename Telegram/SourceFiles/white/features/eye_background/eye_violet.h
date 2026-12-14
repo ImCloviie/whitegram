@@ -15,7 +15,6 @@ inline constexpr auto kGlyphSetSize = int(sizeof(kGlyphSet)) - 1;
 struct Tag {
 	QString text;
 	QPoint cell;
-	bool alert = false;
 };
 
 // The second background: an eye that follows the music and breaks open.
@@ -96,7 +95,6 @@ private:
 	float _reach = 1.;
 
 	bool _music = false;
-	bool _asleep = false;
 	bool _inside = false;
 	bool _full = false;
 	bool _busy = false;
@@ -120,7 +118,6 @@ private:
 	std::array<Shard, 7> _shards;
 	Look _shown;
 	QString _track;
-	crl::time _heardAt = 0;
 	crl::time _loudAt = 0;
 	crl::time _enteredAt = 0;
 	crl::time _leftAt = 0;

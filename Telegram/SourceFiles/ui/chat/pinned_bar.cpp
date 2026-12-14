@@ -13,6 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/shadow.h"
 #include "ui/wrap/fade_wrap.h"
+#include "white/features/privacy_blur/privacy_blur.h"
 
 #include "styles/style_chat_helpers.h"
 
@@ -166,6 +167,10 @@ void PinnedBar::createControls() {
 	if (_right.button) {
 		_right.button->raise();
 	}
+
+	WhiteFeatures::PrivacyBlur::Watch(
+		_bar->widget(),
+		WhiteFeatures::PrivacyBlur::Part::Pinned);
 
 	// Clicks.
 	_bar->widget()->setCursor(style::cur_pointer);

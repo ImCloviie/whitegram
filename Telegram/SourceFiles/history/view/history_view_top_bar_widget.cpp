@@ -77,6 +77,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "white/white_settings.h"
+#include "white/features/privacy_blur/privacy_blur.h"
 #include "boxes/peers/edit_participants_box.h"
 #include "data/data_chat_filters.h"
 #include "history/admin_log/history_admin_log_section.h"
@@ -146,6 +147,11 @@ TopBarWidget::TopBarWidget(
 , _titlePeerText(st::windowMinWidth / 3)
 , _onlineUpdater([=] { updateOnlineDisplay(); }) {
 	setAttribute(Qt::WA_OpaquePaintEvent);
+	// Title and status are painted here; the buttons stay sharp.
+	WhiteFeatures::PrivacyBlur::Watch(
+		this,
+		WhiteFeatures::PrivacyBlur::Part::ChatTitle,
+		true);
 
 	_clear->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
 	_forward->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
@@ -1143,6 +1149,9 @@ void TopBarWidget::refreshInfoButton() {
 		info->showMyNotesOnSelf(true);
 		_info.destroy();
 		_info = std::move(info);
+		WhiteFeatures::PrivacyBlur::Watch(
+			_info.data(),
+			WhiteFeatures::PrivacyBlur::Part::ChatTitle);
 	}
 	if (_info) {
 		_info->setAttribute(Qt::WA_TransparentForMouseEvents);

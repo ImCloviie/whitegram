@@ -23,6 +23,8 @@
 #include <atomic>
 
 #ifdef WG_TINYASR
+#include "white/features/voice_transcribe/voice_transcribe_core.h"
+
 #include <tinyasr.h>
 #endif // WG_TINYASR
 
@@ -146,7 +148,7 @@ void DownloadFile(
 
 #ifdef WG_TINYASR
 struct Worker {
-	tinyasr_models *models = nullptr;
+	WhiteFeatures::VoiceTranscribe::Models models;
 	tinyasr_session *session = nullptr;
 	int generation = 0;
 	QString committed;
@@ -163,7 +165,7 @@ struct Worker {
 
 // Used only on Queue().
 [[nodiscard]] Worker &WorkerState() {
-	static auto result = Worker();
+	static auto &result = *new Worker();
 	return result;
 }
 
@@ -218,7 +220,6 @@ void HandleEvents(Worker &worker, const char *json) {
 
 void FreeWorker(Worker &worker) {
 	tinyasr_session_free(worker.session);
-	tinyasr_free(worker.models);
 	worker = Worker();
 }
 #endif // WG_TINYASR
@@ -348,29 +349,18 @@ void Start() {
 	Queue().async([=] {
 		auto &worker = WorkerState();
 		FreeWorker(worker);
-		auto packFile = QFile(pack);
-		auto vadFile = QFile(vad);
-		if (!packFile.open(QIODevice::ReadOnly)
-			|| !vadFile.open(QIODevice::ReadOnly)) {
-			return;
-		}
-		const auto packBytes = packFile.readAll();
-		const auto vadBytes = vadFile.readAll();
-		char error[256] = { 0 };
-		worker.models = tinyasr_load(
-			reinterpret_cast<const uint8_t*>(packBytes.constData()),
-			size_t(packBytes.size()),
-			reinterpret_cast<const uint8_t*>(vadBytes.constData()),
-			size_t(vadBytes.size()),
-			error,
-			sizeof(error) - 1);
+		auto error = std::string();
+		worker.models = WhiteFeatures::VoiceTranscribe::AcquireModels(
+			pack.toStdWString(),
+			vad.toStdWString(),
+			&error);
 		if (!worker.models) {
 			LOG(("LiveTranscribe: model load failed: %1"
-				).arg(QString::fromUtf8(error)));
+				).arg(QString::fromStdString(error)));
 			return;
 		}
 		worker.session = tinyasr_session_new(
-			worker.models,
+			worker.models.get(),
 			code.constData(),
 			code.constData(),
 			nullptr,

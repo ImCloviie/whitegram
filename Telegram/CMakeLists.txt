@@ -298,6 +298,30 @@ set(ayugram_files
         white/features/eye_background/eye_background.h
         white/features/eye_background/eye_violet.cpp
         white/features/eye_background/eye_violet.h
+        white/features/privacy_blur/privacy_blur.cpp
+        white/features/privacy_blur/privacy_blur.h
+        white/features/chat_replay/chat_replay_export.cpp
+        white/features/chat_replay/chat_replay_export.h
+        white/features/chat_replay/chat_replay_painter.cpp
+        white/features/chat_replay/chat_replay_painter.h
+        white/features/chat_replay/chat_replay_source.cpp
+        white/features/chat_replay/chat_replay_source.h
+        white/features/chat_replay/chat_replay_timeline.cpp
+        white/features/chat_replay/chat_replay_timeline.h
+        white/features/chat_replay/chat_replay_window.cpp
+        white/features/chat_replay/chat_replay_window.h
+        white/features/chat_wrapped/chat_wrapped_box.cpp
+        white/features/chat_wrapped/chat_wrapped_box.h
+        white/features/chat_wrapped/chat_wrapped_card.cpp
+        white/features/chat_wrapped/chat_wrapped_card.h
+        white/features/chat_wrapped/chat_wrapped_loader.cpp
+        white/features/chat_wrapped/chat_wrapped_loader.h
+        white/features/chat_wrapped/chat_wrapped_panel.cpp
+        white/features/chat_wrapped/chat_wrapped_panel.h
+        white/features/chat_wrapped/chat_wrapped_stats.cpp
+        white/features/chat_wrapped/chat_wrapped_stats.h
+        white/features/chat_wrapped/chat_wrapped_style.cpp
+        white/features/chat_wrapped/chat_wrapped_style.h
         white/features/glass_effect/glass_effect.cpp
         white/features/glass_effect/glass_effect.h
         white/features/streamer_mode/platform/linux/streamer_mode_linux.cpp
@@ -353,6 +377,12 @@ set(ayugram_files
         white/features/live_transcribe/live_transcribe.h
         white/features/live_transcribe/live_transcribe_bubble.cpp
         white/features/live_transcribe/live_transcribe_bubble.h
+        white/features/voice_transcribe/voice_transcribe.cpp
+        white/features/voice_transcribe/voice_transcribe.h
+        white/features/voice_transcribe/voice_transcribe_core.cpp
+        white/features/voice_transcribe/voice_transcribe_core.h
+        white/features/voice_transcribe/voice_transcribe_settings.cpp
+        white/features/voice_transcribe/voice_transcribe_settings.h
         white/features/connection_bypass/connection_bypass.cpp
         white/features/connection_bypass/connection_bypass.h
         white/features/connection_bypass/bypass_hosts.cpp

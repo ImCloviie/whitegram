@@ -54,6 +54,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_settings.h"
+#include "white/features/privacy_blur/privacy_blur.h"
 
 #ifdef Q_OS_WIN
 #include "ui/platform/win/ui_windows_direct_manipulation.h"
@@ -336,6 +337,10 @@ int Item::contentHeight() const {
 
 void Item::setupTop() {
 	_top->setGeometry(0, 0, width(), st::previewTop.height);
+	// Name, status and typing of the previewed chat.
+	WhiteFeatures::PrivacyBlur::Watch(
+		_top.get(),
+		WhiteFeatures::PrivacyBlur::Part::ChatList);
 	_top->setClickedCallback([=] {
 		_actions.fire({ .openInfo = true });
 	});

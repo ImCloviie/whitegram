@@ -147,6 +147,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // AyuGram includes
 #include "white/white_settings.h"
 #include "white/features/filters/filters_cache_controller.h"
+#include "white/features/privacy_blur/privacy_blur.h"
 #include "white/ui/context_menu/context_menu.h"
 #include "white/ui/settings/filters/edit_filter.h"
 #include "white/utils/telegram_helpers.h"
@@ -424,6 +425,9 @@ HistoryInner::HistoryInner(
 , _scrollDateCheck([this] { scrollDateCheck(); })
 , _scrollDateHideTimer([this] { scrollDateHideByTimer(); }) {
 	hide();
+	WhiteFeatures::PrivacyBlur::Watch(
+		this,
+		WhiteFeatures::PrivacyBlur::Part::Messages);
 	_history->delegateMixin()->setCurrent(this);
 	if (_migrated) {
 		_migrated->delegateMixin()->setCurrent(this);
@@ -3219,6 +3223,7 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 		}
 
 		WhiteUi::AddHistoryAction(_menu, item);
+		WhiteUi::AddReplayFromAction(_menu, item);
 		WhiteUi::AddHideMessageAction(_menu, item);
 		WhiteUi::AddUserMessagesAction(_menu, item);
 		WhiteUi::AddRepeatMessageAction(_menu, item, HistoryView::Context::History);
@@ -3598,6 +3603,10 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 				}, &st::menuIconDelete);
 			}
 			addUnpinSelectedAction();
+			WhiteUi::AddReplaySelectedAction(
+				_menu,
+				controller,
+				getSelectedItems());
 			if (selectedState.count > 0 && !hasCopyRestrictionForSelected()) {
 				Menu::AddDownloadFilesAction(
 					_menu,
@@ -3913,6 +3922,10 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 				}, &st::menuIconDelete);
 			}
 			addUnpinSelectedAction();
+			WhiteUi::AddReplaySelectedAction(
+				_menu,
+				controller,
+				getSelectedItems());
 			if (selectedState.count > 0 && !hasCopyRestrictionForSelected()) {
 				Menu::AddDownloadFilesAction(
 					_menu,

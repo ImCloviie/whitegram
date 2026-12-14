@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "dialogs/dialogs_inner_widget.h"
 
 #include "white/features/glass_effect/glass_effect.h"
+#include "white/features/privacy_blur/privacy_blur.h"
 
 #include "dialogs/dialogs_three_state_icon.h"
 #include "dialogs/ui/chat_search_empty.h"
@@ -380,6 +381,9 @@ InnerWidget::InnerWidget(
 	setAttribute(
 		Qt::WA_OpaquePaintEvent,
 		!WhiteFeatures::GlassEffect::CreateTranslucent());
+	WhiteFeatures::PrivacyBlur::Watch(
+		this,
+		WhiteFeatures::PrivacyBlur::Part::ChatList);
 	setAccessibleName(tr::lng_recent_chats(tr::now));
 
 	_communityViewable.setRepaint([=] { update(); });

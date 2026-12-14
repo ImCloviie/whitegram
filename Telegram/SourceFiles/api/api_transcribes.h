@@ -38,11 +38,13 @@ public:
 		bool toolong = false;
 		bool pending = false;
 		bool roundview = false;
+		bool local = false;
 		mtpRequestId requestId = 0;
 	};
 
 	void toggle(not_null<HistoryItem*> item);
 	[[nodiscard]] const Entry &entry(not_null<HistoryItem*> item) const;
+	void applyLocal(FullMsgId id, const Entry &result);
 
 	void toggleSummary(not_null<HistoryItem*> item);
 	[[nodiscard]] const SummaryEntry &summary(

@@ -63,6 +63,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "white/white_settings.h"
+#include "white/features/privacy_blur/privacy_blur.h"
 
 
 namespace ChatHelpers {
@@ -2036,6 +2037,10 @@ void InitFieldAutocomplete(
 		descriptor.stOverride);
 	const auto raw = autocomplete.get();
 	const auto field = descriptor.field;
+	// Mention, command and sticker suggestions show names and text.
+	WhiteFeatures::PrivacyBlur::Watch(
+		raw,
+		WhiteFeatures::PrivacyBlur::Part::Compose);
 
 	field->rawTextEdit()->installEventFilter(raw);
 

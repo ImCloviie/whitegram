@@ -963,6 +963,18 @@ public:
 	[[nodiscard]] QString liveTranscribeLanguage() const { return _liveTranscribeLanguage.current(); }
 	[[nodiscard]] int liveTranscribeAnimation() const { return _liveTranscribeAnimation.current(); }
 	[[nodiscard]] int liveTranscribeShape() const { return _liveTranscribeShape.current(); }
+	[[nodiscard]] bool voiceTranscribeLocal() const {
+		return _voiceTranscribeLocal.current();
+	}
+	[[nodiscard]] bool voiceTranscribeAuto() const {
+		return _voiceTranscribeAuto.current();
+	}
+	[[nodiscard]] int voiceTranscribeAutoLimit() const {
+		return _voiceTranscribeAutoLimit.current();
+	}
+	[[nodiscard]] QString voiceTranscribeLanguage() const {
+		return _voiceTranscribeLanguage.current();
+	}
 	[[nodiscard]] int autocorrectAnimation() const { return _autocorrectAnimation.current(); }
 	[[nodiscard]] bool autocorrectAnimateWholeWord() const { return _autocorrectAnimateWholeWord.current(); }
 	[[nodiscard]] const std::vector<QString> &autocorrectExceptions() const { return _autocorrectExceptions.current(); }
@@ -1119,6 +1131,10 @@ public:
 	void setLiveTranscribeLanguage(const QString &val);
 	void setLiveTranscribeAnimation(int val);
 	void setLiveTranscribeShape(int val);
+	void setVoiceTranscribeLocal(bool val);
+	void setVoiceTranscribeAuto(bool val);
+	void setVoiceTranscribeAutoLimit(int val);
+	void setVoiceTranscribeLanguage(const QString &val);
 	void setAutocorrectAnimation(int val);
 	void setAutocorrectAnimateWholeWord(bool val);
 	void setAutocorrectExceptions(std::vector<QString> val);
@@ -1420,6 +1436,12 @@ public:
 	[[nodiscard]] rpl::producer<bool> liveTranscribeEnabledValue() const { return _liveTranscribeEnabled.value(); }
 	[[nodiscard]] rpl::producer<QString> liveTranscribeLanguageValue() const { return _liveTranscribeLanguage.value(); }
 	[[nodiscard]] rpl::producer<int> liveTranscribeShapeValue() const { return _liveTranscribeShape.value(); }
+	[[nodiscard]] rpl::producer<bool> voiceTranscribeLocalValue() const {
+		return _voiceTranscribeLocal.value();
+	}
+	[[nodiscard]] rpl::producer<bool> voiceTranscribeAutoValue() const {
+		return _voiceTranscribeAuto.value();
+	}
 	[[nodiscard]] rpl::producer<bool> unlimitedPinsValue() const { return _unlimitedPins.value(); }
 	[[nodiscard]] rpl::producer<bool> singleCornerRadiusValue() const { return _singleCornerRadius.value(); }
 	[[nodiscard]] rpl::producer<bool> singleCornerRadiusChanges() const { return _singleCornerRadius.changes(); }
@@ -1561,6 +1583,33 @@ public:
   [[nodiscard]] bool eyeMusicSystem() const {
     return _eyeMusicSystem.current();
   }
+  [[nodiscard]] bool privacyBlur() const {
+    return _privacyBlur.current();
+  }
+  [[nodiscard]] rpl::producer<bool> privacyBlurValue() const {
+    return _privacyBlur.value();
+  }
+  [[nodiscard]] int privacyBlurParts() const {
+    return _privacyBlurParts.current();
+  }
+  [[nodiscard]] rpl::producer<int> privacyBlurPartsValue() const {
+    return _privacyBlurParts.value();
+  }
+  [[nodiscard]] bool privacyBlurOnShare() const {
+    return _privacyBlurOnShare.current();
+  }
+  [[nodiscard]] rpl::producer<bool> privacyBlurOnShareValue() const {
+    return _privacyBlurOnShare.value();
+  }
+  [[nodiscard]] bool privacyBlurCaptureOnly() const {
+    return _privacyBlurCaptureOnly.current();
+  }
+  [[nodiscard]] rpl::producer<bool> privacyBlurCaptureOnlyValue() const {
+    return _privacyBlurCaptureOnly.value();
+  }
+  [[nodiscard]] bool showPrivacyBlurToggleInDrawer() const {
+    return _showPrivacyBlurToggleInDrawer.current();
+  }
 
   [[nodiscard]] bool showCryptoInDrawer() const {
     return _showCryptoInDrawer.current();
@@ -1624,6 +1673,11 @@ public:
   void setEyeViolet(bool val);
   void setEyeMusic(bool val);
   void setEyeMusicSystem(bool val);
+  void setPrivacyBlur(bool val);
+  void setPrivacyBlurParts(int val);
+  void setPrivacyBlurOnShare(bool val);
+  void setPrivacyBlurCaptureOnly(bool val);
+  void setShowPrivacyBlurToggleInDrawer(bool val);
 
   void setShowCryptoInDrawer(bool val);
   void setShowSendBotInDrawer(bool val);
@@ -1933,6 +1987,10 @@ private:
   rpl::variable<int> _liveTranscribeAnimation = 0;
   // 0 strip, 1 card on the right, 2 card on the left
   rpl::variable<int> _liveTranscribeShape = 0;
+  rpl::variable<bool> _voiceTranscribeLocal = true;
+  rpl::variable<bool> _voiceTranscribeAuto = false;
+  rpl::variable<int> _voiceTranscribeAutoLimit = 60;
+  rpl::variable<QString> _voiceTranscribeLanguage = QString("auto");
   rpl::variable<int> _autocorrectAnimation = 1;
   rpl::variable<bool> _autocorrectAnimateWholeWord = false;
   rpl::variable<std::vector<QString>> _autocorrectExceptions;
@@ -2025,6 +2083,13 @@ private:
   rpl::variable<bool> _eyeViolet = false;
   rpl::variable<bool> _eyeMusic = true;
   rpl::variable<bool> _eyeMusicSystem = true;
+  // Blur of private content for demos; parts is a mask, -1 means all.
+  rpl::variable<bool> _privacyBlur = false;
+  rpl::variable<int> _privacyBlurParts = -1;
+  rpl::variable<bool> _privacyBlurOnShare = false;
+  // Test: sharp copy for the user in a window hidden from capture.
+  rpl::variable<bool> _privacyBlurCaptureOnly = false;
+  rpl::variable<bool> _showPrivacyBlurToggleInDrawer = true;
 
   rpl::variable<bool> _showCryptoInDrawer = true;
   rpl::variable<bool> _showSendBotInDrawer = false;

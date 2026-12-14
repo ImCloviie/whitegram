@@ -151,6 +151,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "white/ui/context_menu/context_menu.h"
 #include "white/features/forward/white_forward.h"
 #include "white/features/local_pins/local_pins.h"
+#include "white/features/chat_wrapped/chat_wrapped_box.h"
 #include "dialogs/dialogs_main_list.h"
 #include "dialogs/dialogs_pinned_list.h"
 
@@ -1984,6 +1985,7 @@ void Filler::fillContextMenuActions() {
 	addToggleUnreadMark();
 	addToggleTopicClosed();
 	addToggleFolder();
+	WhiteFeatures::ChatWrapped::AddAction(_peer, _controller, _addAction);
 	if (const auto user = _peer->asUser()) {
 		if (!user->isContact()) {
 			addBlockUser();
@@ -2004,6 +2006,8 @@ void Filler::fillHistoryActions() {
 	addCreateTopic();
 	addInfo();
 	WhiteUi::AddJumpToBeginningAction(_peer, _thread, _controller, _addAction);
+	WhiteUi::AddChatReplayAction(_thread, _controller, _addAction);
+	WhiteFeatures::ChatWrapped::AddAction(_peer, _controller, _addAction);
 	WhiteUi::AddOpenChannelAction(_peer, _controller, _addAction);
 	addViewAsTopics();
 	addManageChat();
@@ -2066,6 +2070,10 @@ void Filler::fillRepliesActions() {
 	if (_topic) {
 		addInfo();
 		WhiteUi::AddJumpToBeginningAction(_peer, _thread, _controller, _addAction);
+		WhiteUi::AddChatReplayAction(
+			_thread,
+			_controller,
+			_addAction);
 		addManageTopic();
 	}
 	addBoostChat();

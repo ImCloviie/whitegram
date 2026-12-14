@@ -97,6 +97,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_white_icons.h"
 #include "lang_auto.h"
 #include "white/features/glass_effect/glass_effect.h"
+#include "white/features/privacy_blur/privacy_blur.h"
 #include "white/ui/settings/settings_main.h"
 #include "white/features/whitegram_crypto.h"
 #include "white/features/whitegram_crypto_charts.h"
@@ -506,6 +507,14 @@ MainMenu::MainMenu(
 	Ui::CreateChild<Ui::FlatLabel>(_footer.get(), st::mainMenuBetaLabel))
 , _version(AddVersionLabel(_footer)) {
 	setAttribute(Qt::WA_OpaquePaintEvent);
+	// The name is painted here; the menu rows below are children and stay sharp.
+	WhiteFeatures::PrivacyBlur::Watch(
+		this,
+		WhiteFeatures::PrivacyBlur::Part::Profile,
+		true);
+	WhiteFeatures::PrivacyBlur::Watch(
+		_userpicButton.data(),
+		WhiteFeatures::PrivacyBlur::Part::Profile);
 
 	setupUserpicButton();
 	setupAccountsToggle();
@@ -1132,6 +1141,20 @@ void MainMenu::setupMenu() {
 		) | rpl::on_next([](bool enabled) {
 			WhiteSettings::getInstance().setGlassEffect(enabled);
 		}, glassToggle->lifetime());
+	}
+
+	if (settings.showPrivacyBlurToggleInDrawer()) {
+		const auto blurToggle = addAction(
+			Settings::trWhitegram(
+				QString::fromUtf8("Размытие личного"),
+				u"Privacy blur"_q),
+			{ &st::menuIconSpoiler }
+		)->toggleOn(WhiteSettings::getInstance().privacyBlurValue());
+
+		blurToggle->toggledChanges(
+		) | rpl::on_next([](bool enabled) {
+			WhiteSettings::getInstance().setPrivacyBlur(enabled);
+		}, blurToggle->lifetime());
 	}
 
 	if (settings.showStreamerToggleInDrawer()) {

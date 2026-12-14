@@ -7,7 +7,6 @@
 namespace WhiteFeatures::EyeBackground {
 namespace {
 
-constexpr auto kSleep = crl::time(3000);
 constexpr auto kLidTime = crl::time(420);
 constexpr auto kLidEvery = crl::time(9000);
 constexpr auto kLidGap = crl::time(4000);
@@ -128,20 +127,14 @@ bool Violet::advance(const Step &step) {
 		? (_glitch - dt * 3.5f)
 		: 0.f;
 
-	if (!_heardAt || sound.level > 0.04f) {
-		_heardAt = now;
-	}
 	if (_level > 0.3f) {
 		_loudAt = now;
 	}
 	_music = step.music;
-	_asleep = step.music && (now - _heardAt > kSleep);
 
 	const auto wasInside = _inside;
 	if (!step.music) {
 		_inside = (now % kLoop) > kLoopInside;
-	} else if (_asleep) {
-		_inside = false;
 	} else if (!_inside) {
 		const auto rested = now - _leftAt;
 		const auto drop = (rested > kRest)
@@ -198,7 +191,7 @@ bool Violet::advance(const Step &step) {
 		&& (sound.high > 0.8f)
 		&& (now - _blinkedAt > kLidGap);
 	const auto due = (now - _blinkedAt > kLidEvery);
-	if (!_blinkAt && !_asleep && (step.blink || bright || due)) {
+	if (!_blinkAt && (step.blink || bright || due)) {
 		_blinkAt = _blinkedAt = now;
 	}
 	auto closed = 0.f;
@@ -210,10 +203,8 @@ bool Violet::advance(const Step &step) {
 			closed = std::sin(part * 3.14159f);
 		}
 	}
-	const auto open = _asleep
-		? 0.f
-		: (0.84f + 0.16f * _level - 0.14f * step.pulse);
-	ease(_open, open, _asleep ? 2.5f : 7.f);
+	// Silence leaves the eye open: only a blink closes it.
+	ease(_open, 0.84f + 0.16f * _level - 0.14f * step.pulse, 7.f);
 	ease(
 		_pupil,
 		0.3f + 0.09f * _kick + 0.05f * _bass - 0.1f * step.pulse,
@@ -523,12 +514,6 @@ std::vector<Tag> Violet::tags() const {
 			u"MOTH %1:%2"_q.arg(x).arg(y),
 			QPoint(x + 12, y - 4),
 		});
-	} else if (_asleep && _shown.lid < 0.08f) {
-		result.push_back({
-			u"NO SIGNAL - RESTING"_q,
-			QPoint(column(0.5f), row(0.62f)),
-			true,
-		});
 	} else {
 		const auto pupil = _shown.pupil / kIrisSize;
 		auto text = u"IRIS %1"_q.arg(pupil, 0, 'f', 2);
@@ -538,6 +523,11 @@ std::vector<Tag> Violet::tags() const {
 		const auto cell = QPoint(column(0.75f), row(-1.25f));
 		result.push_back({ text, cell });
 	}
+	// Below the right corner of the eye, clear of the other labels.
+	result.push_back({
+		u"WHITEGRAM"_q,
+		QPoint(column(1.f), row(0.9f)),
+	});
 	if (!_track.isEmpty()) {
 		const auto cell = QPoint(column(-2.2f), row(1.4f));
 		result.push_back({ _track, cell });

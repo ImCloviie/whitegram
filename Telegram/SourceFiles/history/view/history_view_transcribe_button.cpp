@@ -24,6 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/effects/ripple_animation.h"
 #include "ui/painter.h"
 #include "ui/rect.h"
+#include "white/features/voice_transcribe/voice_transcribe.h"
 #include "window/window_session_controller.h"
 
 #include "styles/style_chat.h"
@@ -332,7 +333,8 @@ void TranscribeButton::paint(
 
 bool TranscribeButton::hasLock() const {
 	const auto session = &_item->history()->session();
-	if (session->premium()) {
+	if (session->premium()
+		|| (!_summarize && WhiteFeatures::VoiceTranscribe::Local())) {
 		return false;
 	}
 	const auto transcribes = &session->api().transcribes();
@@ -384,6 +386,9 @@ ClickHandlerPtr TranscribeButton::link() {
 			return summarize
 				? transcribes.toggleSummary(item)
 				: transcribes.toggle(item);
+		} else if (!summarize
+			&& WhiteFeatures::VoiceTranscribe::Local()) {
+			return session->api().transcribes().toggle(item);
 		}
 		const auto my = context.other.value<ClickHandlerContext>();
 		if (hasLock()) {

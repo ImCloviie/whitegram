@@ -84,6 +84,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
 #include "styles/style_window.h"
+#include "white/features/privacy_blur/privacy_blur.h"
 
 #include <QtWidgets/QApplication>
 
@@ -1739,6 +1740,10 @@ Suggestions::Suggestions(
 	_recentApps.get(),
 	false))
 , _searchQueryTimer([=] { applySearchQuery(); }) {
+	// Top peers, recent chats and channels on the search start screen.
+	WhiteFeatures::PrivacyBlur::Watch(
+		this,
+		WhiteFeatures::PrivacyBlur::Part::ChatList);
 	setupTabs();
 	setupChats();
 	setupChannels();

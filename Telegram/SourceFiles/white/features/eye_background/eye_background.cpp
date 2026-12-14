@@ -828,8 +828,7 @@ void Eye::paintTags() {
 			wide * width - 1,
 			height * 3 / 2);
 		p.fillRect(box, QColor::fromRgba(kBackdrop));
-		const auto alert = QColor(255, 48, 72);
-		p.setPen(tag.alert ? alert : QColor(200, 168, 255));
+		p.setPen(QColor(200, 168, 255));
 		p.drawRect(box);
 		const auto gap = (box.height() - metrics.height()) / 2;
 		p.drawText(box.x() + width, box.y() + gap + _ascent, text);

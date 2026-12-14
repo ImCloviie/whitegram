@@ -19,7 +19,9 @@
 #include "ui/widgets/checkbox.h"
 #include "white/features/eye_background/eye_background.h"
 #include "white/features/glass_effect/glass_effect.h"
+#include "white/features/privacy_blur/privacy_blur.h"
 #include "white/features/live_transcribe/live_transcribe.h"
+#include "white/features/voice_transcribe/voice_transcribe_settings.h"
 #include "white/features/self_destruct/self_destruct.h"
 #include "white/features/self_destruct/self_destruct_box.h"
 #include "white/features/custom_archives/custom_archives.h"
@@ -2920,14 +2922,18 @@ const auto kWhitegramAppearanceMeta = BuildHelper({
 				"матовым стеклом. Первое включение требует перезапуска. "
 				"«Как проводник» ставит лёгкое размытие и тонкую плёнку; "
 				"лёгкое размытие в Windows 11 может отставать при "
-				"перетаскивании окна — тогда выключите его."),
+				"перетаскивании окна — тогда выключите его. Если включены "
+				"«Размывать личное» и «Чётко у себя, размыто на записи», "
+				"стекло работает только вместе с ASCII-глазом."),
 			QString(
 				"Only the background turns translucent: text, icons and "
 				"messages stay crisp. The side menu, profiles and boxes turn "
 				"into frosted glass. The first enable needs a restart. "
 				"\"Like Explorer\" sets a light blur under a thin film; the "
 				"light blur may lag behind a dragged window on Windows 11, "
-				"turn it off if it does.")));
+				"turn it off if it does. With \"Blur private content\" and "
+				"\"Sharp for me, blurred in capture\" on, the glass works "
+				"only together with the ASCII eye.")));
 		builder.addSkip();
 	}
 
@@ -3111,35 +3117,171 @@ const auto kWhitegramAppearanceMeta = BuildHelper({
 	builder.addSkip();
 
 	builder.addSubsectionTitle(trWhitegram(
-		QString::fromUtf8("Боковое меню"),
-		QString("Side menu")));
+		QString::fromUtf8("Размытие для показа экрана"),
+		QString("Blur for screen sharing")));
 	white.addSettingToggle({
-		.id = u"whitegram/showGlassToggleInDrawer"_q,
+		.id = u"whitegram/privacyBlur"_q,
 		.title = trWhitegram(
-			QString::fromUtf8("Эффект стекла"),
-			QString("Glass effect")),
-		.getter = &WhiteSettings::showGlassToggleInDrawer,
-		.setter = &WhiteSettings::setShowGlassToggleInDrawer,
-		.icon = { &st::menuIconChangeColors },
+			QString::fromUtf8("Размывать личное"),
+			QString("Blur private content")),
+		.getter = &WhiteSettings::privacyBlur,
+		.setter = &WhiteSettings::setPrivacyBlur,
+		.icon = { &st::menuIconSpoiler },
+		.keywords = {
+			u"blur"_q,
+			u"privacy"_q,
+			u"demo"_q,
+			QString::fromUtf8("размытие"),
+			QString::fromUtf8("блюр"),
+			QString::fromUtf8("демка"),
+		},
+		.toggled = WhiteSettings::getInstance().privacyBlurValue(),
 	});
 	white.addSettingToggle({
-		.id = u"whitegram/showSendBotInDrawer"_q,
+		.id = u"whitegram/privacyBlurOnShare"_q,
 		.title = trWhitegram(
-			QString::fromUtf8("CryptoBot (@send)"),
-			QString("CryptoBot (@send)")),
-		.getter = &WhiteSettings::showSendBotInDrawer,
-		.setter = &WhiteSettings::setShowSendBotInDrawer,
-		.icon = { &st::menuIconSend },
+			QString::fromUtf8("Включать при показе экрана в звонке"),
+			QString("Turn on while sharing screen in a call")),
+		.getter = &WhiteSettings::privacyBlurOnShare,
+		.setter = &WhiteSettings::setPrivacyBlurOnShare,
+		.icon = { &st::menuIconSpoiler },
+		.toggled = WhiteSettings::getInstance().privacyBlurOnShareValue(),
+	});
+	builder.scope([&] {
+		white.addSettingToggle({
+			.id = u"whitegram/privacyBlurCaptureOnly"_q,
+			.title = trWhitegram(
+				QString::fromUtf8("Чётко у себя, размыто на записи"),
+				QString("Sharp for me, blurred in capture")),
+			.getter = &WhiteSettings::privacyBlurCaptureOnly,
+			.setter = &WhiteSettings::setPrivacyBlurCaptureOnly,
+			.icon = { &st::menuIconSpoiler },
+			.toggled = WhiteSettings::getInstance().privacyBlurCaptureOnlyValue(),
+		});
+		const auto &settings = WhiteSettings::getInstance();
+		// Says why the glass is gone, mirrors GlassWanted() in glass_effect.cpp.
+		builder.scope([&] {
+			builder.addDividerText(trWhitegram(
+				QString::fromUtf8(
+					"Эффект стекла сейчас выключен: с «Чётко у себя» он "
+					"работает только вместе с ASCII-глазом."),
+				QString(
+					"The glass effect is off now: with \"Sharp for me\" it "
+					"works only together with the ASCII eye.")));
+		}, rpl::combine(
+			settings.privacyBlurValue(),
+			settings.privacyBlurCaptureOnlyValue(),
+			settings.glassEffectValue(),
+			settings.eyeBackgroundValue()
+		) | rpl::map([](bool blur, bool captureOnly, bool glass, bool eye) {
+			return blur && captureOnly && glass && !eye;
+		}));
+		builder.addSubsectionTitle(trWhitegram(
+			QString::fromUtf8("Что размывать"),
+			QString("What to blur")));
+		using Part = WhiteFeatures::PrivacyBlur::Part;
+		const auto addPart = [&](
+				Part part,
+				const char *id,
+				const char *ru,
+				const char *en) {
+			white.addToggle({
+				.id = u"whitegram/privacyBlur/"_q + QString::fromLatin1(id),
+				.title = trWhitegram(QString::fromUtf8(ru), QString(en)),
+				.getter = [=] {
+					return WhiteFeatures::PrivacyBlur::PartEnabled(part);
+				},
+				.setter = [=](bool enabled) {
+					WhiteFeatures::PrivacyBlur::SetPartEnabled(part, enabled);
+				},
+				.icon = { &st::menuIconSpoiler },
+			});
+		};
+		addPart(Part::Messages, "messages", "Сообщения в чате", "Messages");
+		addPart(
+			Part::ChatList,
+			"chatList",
+			"Список чатов и поиск",
+			"Chat list and search");
+		addPart(
+			Part::ChatTitle,
+			"chatTitle",
+			"Название и аватар чата сверху",
+			"Chat title and photo");
+		addPart(
+			Part::Pinned,
+			"pinned",
+			"Закреплённое сообщение",
+			"Pinned message");
+		addPart(Part::Compose, "compose", "Поле ввода", "Message field");
+		addPart(
+			Part::Notifications,
+			"notifications",
+			"Всплывающие уведомления",
+			"Notification popups");
+		addPart(
+			Part::Profile,
+			"profile",
+			"Свой профиль в боковом меню",
+			"Own profile in the side menu");
+		addPart(
+			Part::ProfilePanel,
+			"profilePanel",
+			"Профиль чата (панель и окно)",
+			"Chat profile (panel and window)");
+	}, WhiteSettings::getInstance().privacyBlurValue());
+	// Glass and capture-only blur exclude each other without the eye: tell on the switch.
+	builder.add([](const BuildContext &ctx) {
+		v::match(ctx, [&](const WidgetContext &wctx) {
+			const auto controller = wctx.controller;
+			const auto &settings = WhiteSettings::getInstance();
+			rpl::combine(
+				settings.privacyBlurValue(),
+				settings.privacyBlurCaptureOnlyValue(),
+				settings.glassEffectValue(),
+				settings.eyeBackgroundValue()
+			) | rpl::map([](bool blur, bool captureOnly, bool glass, bool eye) {
+				return blur && captureOnly && glass && !eye;
+			}) | rpl::distinct_until_changed(
+			) | rpl::skip(1) | rpl::filter(
+				rpl::mappers::_1
+			) | rpl::on_next([=] {
+				const auto &lang = Lang::GetInstance();
+				const auto ru = lang.id().startsWith(u"ru"_q)
+					|| lang.baseId().startsWith(u"ru"_q);
+				controller->showToast(ru
+					? QString::fromUtf8(
+						"Эффект стекла не будет работать из-за размытия "
+						"личного. С «Чётко у себя» он работает только "
+						"вместе с ASCII-глазом.")
+					: QString(
+						"The glass effect won't work because of the "
+						"private content blur. With \"Sharp for me\" it "
+						"works only together with the ASCII eye."));
+			}, wctx.container->lifetime());
+		}, [](const SearchContext &) {});
 	});
 	builder.addDividerText(trWhitegram(
 		QString::fromUtf8(
-			"Добавляет в боковое меню переключатель эффекта стекла и "
-			"кнопку CryptoBot (@send) (t.me/send). Это не Telegram "
-			"Wallet (@wallet)."),
+			"Текст, медиа и аватары размываются, поэтому их не "
+			"прочитать ни на записи, ни на скриншоте. Фон, обои и "
+			"кнопки не размываются. С «Чётко у себя» ты видишь всё "
+			"чётко, а запись и скриншоты получают размытое; эффект "
+			"стекла тогда работает только вместе с ASCII-глазом. "
+			"Быстрый переключатель — в боковом меню (включается в "
+			"настройках AyuGram → Боковое меню). При показе экрана "
+			"включается только в звонках Whitegram: чужие программы "
+			"записи не определить."),
 		QString(
-			"Adds the glass effect switch and the CryptoBot (@send) "
-			"button (t.me/send) to the side menu. This is not Telegram "
-			"Wallet (@wallet).")));
+			"Text, media and photos are blurred, so neither a recording "
+			"nor a screenshot can read them. Background, wallpaper and "
+			"buttons stay sharp. With \"Sharp for me\" you see everything "
+			"sharp while recordings and screenshots get the blur; the "
+			"glass effect then works only together with the ASCII eye. "
+			"A quick switch is in the side menu (AyuGram settings → "
+			"Side menu). It turns on by itself only for screen sharing "
+			"in Whitegram calls: other recording apps cannot be "
+			"detected.")));
 	builder.addSkip();
 
 	builder.addSubsectionTitle(trWhitegram(
@@ -3187,6 +3329,7 @@ const auto kWhitegramAppearanceMeta = BuildHelper({
 	BuildAutocorrect(builder);
 	BuildCodePaste(builder);
 	BuildLiveTranscribe(builder);
+	WhiteFeatures::VoiceTranscribe::BuildSettings(builder);
 
 	builder.addSectionButton({
 		.title = trWhitegram(

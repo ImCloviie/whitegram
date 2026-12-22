@@ -517,6 +517,9 @@ void SetLaunchState(LaunchState state);
 void Quit(QuitReason reason = QuitReason::Default);
 [[nodiscard]] bool Quitting();
 
+// Another process already shows the window, so nothing may keep this one.
+void QuitAfterSwitch();
+
 void Restart();
 
 } // namespace Core

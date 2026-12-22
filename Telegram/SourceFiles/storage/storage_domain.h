@@ -51,8 +51,23 @@ public:
 	void run();
 	[[nodiscard]] bool empty() const;
 
+	// Set by run() if the passcode opens a profile in another folder.
+	[[nodiscard]] bool openedOther() const;
+	[[nodiscard]] QString otherFolder() const;
+
+	// The derived key without the passcode, for the process that opens the
+	// other profile.
+	[[nodiscard]] QByteArray serializeForHandOver() const;
+	[[nodiscard]] static PasscodeDerivation FromHandOver(
+		const QByteArray &serialized);
+
 private:
 	friend class Domain;
+
+	struct Other {
+		QString folder;
+		std::unique_ptr<PasscodeWrap> wrap;
+	};
 
 	PasscodeDerivation(
 		std::unique_ptr<PasscodeWrap> wrap,
@@ -60,8 +75,11 @@ private:
 
 	[[nodiscard]] MTP::AuthKeyPtr keyFor(const PasscodeWrap &wrap);
 	void cleanse();
+	void tryOthers();
 
 	std::unique_ptr<PasscodeWrap> _wrap;
+	std::vector<Other> _others;
+	int _opened = -1;
 	QByteArray _passcode;
 	MTP::AuthKeyPtr _key;
 	bool _cleansed = false;
@@ -92,6 +110,7 @@ enum class SetPasscodeResult : uchar {
 	Success,
 	NeedsVerification,
 	Failed,
+	Taken, // The passcode already opens another profile.
 };
 
 // Proof that the passcode currently protecting the local key was typed and
@@ -140,8 +159,17 @@ public:
 
 	[[nodiscard]] PasscodeDerivation prepareOpen(
 		const QByteArray &passcode) const;
+	// The same, but profiles in the other folders are tried as well.
+	[[nodiscard]] PasscodeDerivation prepareUnlock(
+		const QByteArray &passcode) const;
 	[[nodiscard]] PasscodeDerivation prepareNewWrap(
 		const QByteArray &passcode) const;
+	// For a new profile, so the passcode of this one is taken too.
+	[[nodiscard]] PasscodeDerivation prepareNewProfile(
+		const QByteArray &passcode) const;
+	[[nodiscard]] SetPasscodeResult createProfile(
+		const QString &folder,
+		PasscodeDerivation derived) const;
 	[[nodiscard]] bool checkPasscode(PasscodeDerivation derived) const;
 	[[nodiscard]] std::optional<PasscodeVerification> verifyPasscode(
 		const QByteArray &passcode);
@@ -171,6 +199,9 @@ public:
 		PasscodeVerification verification);
 	void clearPasscodeAfterReset();
 
+	// A key for data that is stored outside of the account storage.
+	[[nodiscard]] QByteArray deriveKey(const QByteArray &label) const;
+
 	[[nodiscard]] int oldVersion() const;
 	void clearOldVersion();
 
@@ -198,7 +229,9 @@ private:
 	[[nodiscard]] MTP::AuthKeyPtr installPasscodeWrap(
 		KeyData &data,
 		PasscodeDerivation &derived,
-		quint32 generation) const;
+		quint32 generation,
+		const MTP::AuthKeyPtr &localKey) const;
+	void addOthers(PasscodeDerivation &derived) const;
 	void migrateFromLegacy(const QByteArray &passcode);
 	[[nodiscard]] QByteArray prepareAccountsInfo() const;
 	bool writeKeyData(const KeyData &data, bool sync) const;

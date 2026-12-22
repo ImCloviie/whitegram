@@ -204,6 +204,7 @@ enum class LocalPasscodeChangeResult {
 	Stale,
 	VaultFailed,
 	PasscodeFailed,
+	PasscodeTaken,
 };
 
 // Derives the checked key_data inputs and, for live Passcode protection,

@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "logs.h"
 
+#include "white/features/spaces/spaces.h"
+
 #include "core/crash_reports.h"
 #include "core/launcher.h"
 #include "core/update_channel.h"
@@ -417,6 +419,12 @@ void start() {
 	}
 
 	if (launcher.validateCustomWorkingDir()) {
+		delete LogsData;
+		LogsData = new LogsDataFields();
+	}
+	if (const auto space = WhiteFeatures::Spaces::EnterFromHandOver()
+		; !space.isEmpty()) {
+		cForceWorkingDir(space);
 		delete LogsData;
 		LogsData = new LogsDataFields();
 	}

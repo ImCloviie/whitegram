@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "core/update_checker.h"
 
+#include "white/features/spaces/spaces.h"
+
 #include "white/features/whitegram_backend/whitegram_backend.h"
 
 #include "white/white_settings.h"
@@ -335,14 +337,14 @@ std::shared_ptr<Updater> GetUpdaterInstance() {
 }
 
 QString UpdatesFolder() {
-	return cWorkingDir() + u"tupdates"_q;
+	return WhiteFeatures::Spaces::RootDir() + u"tupdates"_q;
 }
 
 void ClearAll() {
 #if !defined Q_OS_WIN && !defined Q_OS_MACOS
 	if (!KSandbox::isInside()) {
 		auto error = QString();
-		if (!Platform::ClearUpdateData(cWorkingDir(), error)) {
+		if (!Platform::ClearUpdateData(WhiteFeatures::Spaces::RootDir(), error)) {
 			LOG(("Update Error: %1").arg(error));
 		}
 		return;
@@ -352,7 +354,7 @@ void ClearAll() {
 }
 
 [[nodiscard]] QString PendingInstallVersionPath() {
-	return cWorkingDir() + u"tupdates/pending_version"_q;
+	return WhiteFeatures::Spaces::RootDir() + u"tupdates/pending_version"_q;
 }
 
 [[nodiscard]] std::optional<VersionInt> ReadVersionFile(
@@ -560,8 +562,8 @@ enum class ManifestAdoption {
 		return false;
 	}
 
-	const auto tempDirPath = cWorkingDir() + u"tupdates/temp"_q;
-	const auto readyFilePath = cWorkingDir() + u"tupdates/temp/ready"_q;
+	const auto tempDirPath = WhiteFeatures::Spaces::RootDir() + u"tupdates/temp"_q;
+	const auto readyFilePath = WhiteFeatures::Spaces::RootDir() + u"tupdates/temp/ready"_q;
 	base::Platform::DeleteDirectory(tempDirPath);
 
 	QDir tempDir(tempDirPath);
@@ -634,7 +636,7 @@ bool UnpackUpdate(const QString &filepath) {
 	} else if (!VerifyKeptUpdate(*content, mode, ManifestAdoption::Queued)) {
 		return false;
 	}
-	const auto ready = Platform::ReadyUpdatePackagePath(cWorkingDir());
+	const auto ready = Platform::ReadyUpdatePackagePath(WhiteFeatures::Spaces::RootDir());
 	QFile::remove(ready);
 	if (!QFile::rename(filepath, ready)) {
 		LOG(("Update Error: could not keep the verified update package."));
@@ -656,7 +658,7 @@ bool UnpackUpdate(const QString &filepath) {
 		return false;
 	} else if (mode == Platform::UpdateInstallMode::Protected) {
 		if (!Platform::PrepareProtectedUpdate(
-				cWorkingDir(),
+				WhiteFeatures::Spaces::RootDir(),
 				filepath,
 				*content,
 				cInstallBetaVersion(),
@@ -1600,7 +1602,7 @@ FlatpakLoader::~FlatpakLoader() {
 
 void MarkPendingInstallVersion() {
 	const auto version = ReadVersionFile(
-		cWorkingDir() + u"tupdates/temp/tdata/version"_q);
+		WhiteFeatures::Spaces::RootDir() + u"tupdates/temp/tdata/version"_q);
 	if (!version || *version == VersionInt(0x7FFFFFFF)) {
 		return;
 	}
@@ -1626,8 +1628,8 @@ void RecoverStuckUpdates() {
 		ClearPendingInstallVersion();
 	}
 	RemoveStalePackFiles();
-	const auto readyPath = cWorkingDir() + u"tupdates/temp/ready"_q;
-	const auto tempPath = cWorkingDir() + u"tupdates/temp"_q;
+	const auto readyPath = WhiteFeatures::Spaces::RootDir() + u"tupdates/temp/ready"_q;
+	const auto tempPath = WhiteFeatures::Spaces::RootDir() + u"tupdates/temp"_q;
 	if (const auto tempVersion = ReadVersionFile(tempPath + u"/tdata/version"_q)) {
 		if (*tempVersion != VersionInt(0x7FFFFFFF)
 			&& AppVersion >= *tempVersion) {
@@ -2203,9 +2205,9 @@ namespace {
 
 #if !defined TDESKTOP_DISABLE_AUTOUPDATE || (!defined Q_OS_WIN && !defined Q_OS_MACOS)
 [[nodiscard]] bool PromoteReadyUpdater() {
-	QString readyFilePath = cWorkingDir() + u"tupdates/temp/ready"_q, readyPath = cWorkingDir() + u"tupdates/temp"_q;
+	QString readyFilePath = WhiteFeatures::Spaces::RootDir() + u"tupdates/temp/ready"_q, readyPath = WhiteFeatures::Spaces::RootDir() + u"tupdates/temp"_q;
 	if (!QFile(readyFilePath).exists() || cExeName().isEmpty()) {
-		if (QDir(cWorkingDir() + u"tupdates/ready"_q).exists() || QDir(cWorkingDir() + u"tupdates/temp"_q).exists()) {
+		if (QDir(WhiteFeatures::Spaces::RootDir() + u"tupdates/ready"_q).exists() || QDir(WhiteFeatures::Spaces::RootDir() + u"tupdates/temp"_q).exists()) {
 			ClearAll();
 		}
 		return false;
@@ -2256,13 +2258,13 @@ namespace {
 
 #ifdef Q_OS_WIN
 	QString curUpdater = (cExeDir() + u"Updater.exe"_q);
-	QFileInfo updater(cWorkingDir() + u"tupdates/temp/Updater.exe"_q);
+	QFileInfo updater(WhiteFeatures::Spaces::RootDir() + u"tupdates/temp/Updater.exe"_q);
 #elif defined Q_OS_MACOS // Q_OS_WIN
 	QString curUpdater = (cExeDir() + cExeName() + u"/Contents/Frameworks/Updater"_q);
-	QFileInfo updater(cWorkingDir() + u"tupdates/temp/Telegram.app/Contents/Frameworks/Updater"_q);
+	QFileInfo updater(WhiteFeatures::Spaces::RootDir() + u"tupdates/temp/Telegram.app/Contents/Frameworks/Updater"_q);
 #else // Q_OS_MACOS
 	QString curUpdater = (cExeDir() + u"Updater"_q);
-	QFileInfo updater(cWorkingDir() + u"tupdates/temp/Updater"_q);
+	QFileInfo updater(WhiteFeatures::Spaces::RootDir() + u"tupdates/temp/Updater"_q);
 #endif // else for Q_OS_WIN || Q_OS_MACOS
 	if (!updater.exists()) {
 		QFileInfo current(curUpdater);
@@ -2329,7 +2331,7 @@ namespace {
 
 #if (defined Q_OS_MACOS || defined Q_OS_WIN) && !defined TDESKTOP_DISABLE_AUTOUPDATE
 [[nodiscard]] bool CheckKeptUpdatePackage() {
-	const auto working = cWorkingDir();
+	const auto working = WhiteFeatures::Spaces::RootDir();
 	if (!Platform::ReadyUpdatePackagePresent(working)) {
 		const auto temp = QFileInfo(working + u"tupdates/temp"_q);
 		const auto legacy = QFileInfo(working + u"tupdates/ready"_q);
@@ -2374,9 +2376,9 @@ bool checkReadyUpdate() {
 #else // Q_OS_MACOS || Q_OS_WIN
 	if (!KSandbox::isInside()) {
 		const auto packagePresent = Platform::ReadyUpdatePackagePresent(
-			cWorkingDir());
-		const auto temp = QFileInfo(cWorkingDir() + u"tupdates/temp"_q);
-		const auto legacy = QFileInfo(cWorkingDir() + u"tupdates/ready"_q);
+			WhiteFeatures::Spaces::RootDir());
+		const auto temp = QFileInfo(WhiteFeatures::Spaces::RootDir() + u"tupdates/temp"_q);
+		const auto legacy = QFileInfo(WhiteFeatures::Spaces::RootDir() + u"tupdates/ready"_q);
 		if (!packagePresent
 			&& !temp.exists() && !temp.isSymLink()
 			&& !legacy.exists() && !legacy.isSymLink()) {
@@ -2394,10 +2396,10 @@ bool checkReadyUpdate() {
 		if (mode == Platform::UpdateInstallMode::Refused) {
 			return reject();
 		} else if (packagePresent) {
-			if (!Platform::ClearUpdateData(cWorkingDir(), error, true)) {
+			if (!Platform::ClearUpdateData(WhiteFeatures::Spaces::RootDir(), error, true)) {
 				return reject();
 			}
-			const auto package = Platform::ReadyUpdatePackagePath(cWorkingDir());
+			const auto package = Platform::ReadyUpdatePackagePath(WhiteFeatures::Spaces::RootDir());
 			const auto content = Platform::ReadUpdatePackage(package, error);
 			if (!content) {
 				return reject();
@@ -2415,7 +2417,7 @@ bool checkReadyUpdate() {
 					package,
 					*content,
 					ManifestAdoption::Immediate)
-				|| (Platform::ReadyUpdatePackagePresent(cWorkingDir())
+				|| (Platform::ReadyUpdatePackagePresent(WhiteFeatures::Spaces::RootDir())
 					&& !QFile::remove(package))) {
 				error = u"Could not unpack and retire the ready update package."_q;
 				return reject();
@@ -2433,7 +2435,7 @@ bool checkReadyUpdate() {
 #if defined Q_OS_MACOS || defined Q_OS_WIN
 ReadyUpdateInstall prepareReadyUpdate() {
 #ifndef TDESKTOP_DISABLE_AUTOUPDATE
-	const auto working = cWorkingDir();
+	const auto working = WhiteFeatures::Spaces::RootDir();
 	const auto package = Platform::ReadyUpdatePackagePath(working);
 	auto error = QString();
 	const auto mode = Platform::GetUpdateInstallMode(

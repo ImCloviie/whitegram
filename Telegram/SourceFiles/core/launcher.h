@@ -32,6 +32,7 @@ public:
 	const QStringList &arguments() const;
 	QString initialWorkingDir() const;
 	bool customWorkingDir() const;
+	uint64 handOverPipe() const;
 
 	uint64 installationTag() const;
 	QByteArray instanceHash() const;
@@ -90,6 +91,7 @@ private:
 
 	QString _initialWorkingDir;
 	QString _customWorkingDir;
+	uint64 _handOverPipe = 0;
 
 };
 

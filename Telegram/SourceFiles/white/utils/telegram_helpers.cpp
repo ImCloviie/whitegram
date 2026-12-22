@@ -522,8 +522,7 @@ Fn<void()> badgeClickHandler(not_null<PeerData*> peer) {
 			.adaptive = true,
 			.duration = 3 * crl::time(1000),
 		};
-		if (badge.badge == Info::Profile::BadgeType::ExteraSupporter
-			|| badge.badge == Info::Profile::BadgeType::WhitegramSponsor) {
+		if (badge.badge == Info::Profile::BadgeType::WhitegramSponsor) {
 			White::Ui::ShowToastWithAction(
 				std::move(config),
 				tr::lng_collectible_learn_more(tr::now),
@@ -535,11 +534,8 @@ Fn<void()> badgeClickHandler(not_null<PeerData*> peer) {
 					if (!controller) {
 						return;
 					}
-					const auto type = (badge.badge == Info::Profile::BadgeType::ExteraSupporter)
-						? Ui::DonateType::Extera
-						: Ui::DonateType::Whitegram;
 					controller->show(Box([=](not_null<Ui::GenericBox*> box) {
-						Ui::FillDonateInfoBox(box, controller, type);
+						Ui::FillDonateInfoBox(box, controller);
 					}));
 					window->activate();
 				});

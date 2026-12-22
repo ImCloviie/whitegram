@@ -7,20 +7,15 @@
 #include "white/ui/boxes/donate_info_box.h"
 
 #include "lang_auto.h"
-#include "white/utils/rc_manager.h"
 #include "white/utils/telegram_helpers.h"
 #include "core/ui_integration.h"
 #include "data/data_session.h"
-#include "info/channel_statistics/earn/earn_icons.h"
-#include "info/profile/info_profile_icon.h"
 #include "lang/lang_text_entity.h"
 #include "main/main_session.h"
 #include "styles/style_white_styles.h"
 #include "styles/style_boxes.h"
-#include "styles/style_channel_earn.h"
 #include "styles/style_giveaway.h"
 #include "styles/style_layers.h"
-#include "styles/style_menu_icons.h"
 #include "styles/style_premium.h"
 #include "styles/style_settings.h"
 #include "styles/style_widgets.h"
@@ -39,12 +34,9 @@
 namespace Ui {
 namespace {
 
-QImage MakeSupportLogo(DonateType type) {
-	if (type == DonateType::Whitegram) {
-		auto image = MakeWhitegramSponsorLogoImage();
-		if (!image.isNull()) {
-			return image;
-		}
+QImage MakeSupportLogo() {
+	if (auto image = MakeWhitegramSponsorLogoImage(); !image.isNull()) {
+		return image;
 	}
 	const auto s = Size(st::supportLogoSize);
 	auto svg = QSvgRenderer(QString(":/gui/icons/white/donates/support_logo.svg"));
@@ -60,13 +52,11 @@ QImage MakeSupportLogo(DonateType type) {
 	return image;
 }
 
-object_ptr<Ui::RpWidget> CreateTopLogoWidget(
-	not_null<Ui::RpWidget*> parent,
-	DonateType type) {
+object_ptr<Ui::RpWidget> CreateTopLogoWidget(not_null<Ui::RpWidget*> parent) {
 	auto w = object_ptr<Ui::RpWidget>(parent);
 	const auto raw = w.data();
 
-	const auto logo = MakeSupportLogo(type);
+	const auto logo = MakeSupportLogo();
 
 	raw->paintRequest(
 	) | rpl::on_next(
@@ -97,54 +87,11 @@ object_ptr<Ui::RpWidget> CreateTopLogoWidget(
 	return w;
 }
 
-object_ptr<Ui::RpWidget> InfoRow(
-	not_null<Ui::RpWidget*> parent,
-	not_null<Main::Session*> session,
-	const QString &title,
-	const TextWithEntities &text,
-	not_null<const style::icon*> icon,
-	const Text::MarkedContext &context) {
-	auto row = object_ptr<Ui::VerticalLayout>(parent);
-	const auto raw = row.data();
-
-	raw->add(
-		object_ptr<Ui::FlatLabel>(
-			raw,
-			rpl::single(tr::bold(title)),
-			st::defaultFlatLabel),
-		st::settingsPremiumRowTitlePadding);
-
-	const auto label = raw->add(
-		object_ptr<Ui::FlatLabel>(
-			raw,
-			st::boxDividerLabel),
-		st::settingsPremiumRowAboutPadding);
-
-	label->setMarkedText(
-		text,
-		std::move(context)
-	);
-
-	object_ptr<Info::Profile::FloatingIcon>(
-		raw,
-		*icon,
-		st::starrefInfoIconPosition);
-
-	return row;
-}
-
 } // namespace
 
 void FillDonateInfoBox(
 	not_null<Ui::GenericBox*> box,
 	not_null<Window::SessionController*> controller) {
-	FillDonateInfoBox(box, controller, DonateType::Whitegram);
-}
-
-void FillDonateInfoBox(
-	not_null<Ui::GenericBox*> box,
-	not_null<Window::SessionController*> controller,
-	DonateType type) {
 	box->setStyle(st::giveawayGiftCodeBox);
 	box->setNoContentMargin(true);
 	box->setWidth(int(st::aboutWidth * 1.1));
@@ -156,20 +103,16 @@ void FillDonateInfoBox(
 	Ui::AddSkip(box->verticalLayout());
 
 	const auto logoWidget = box->verticalLayout()->add(
-		CreateTopLogoWidget(box->verticalLayout(), type));
+		CreateTopLogoWidget(box->verticalLayout()));
 
 	logoWidget->resize(st::supportLogoSize, st::supportLogoSize);
 
 	Ui::AddSkip(box->verticalLayout());
 
-	const auto whitegram = (type == DonateType::Whitegram);
-
 	box->verticalLayout()->add(
 		object_ptr<Ui::FlatLabel>(
 			box->verticalLayout(),
-			whitegram
-				? tr::wg_SupportBoxHeader(tr::bold)
-				: tr::white_SupportBoxHeader(tr::bold),
+			tr::wg_SupportBoxHeader(tr::bold),
 			st::boxTitle),
 		st::boxRowPadding,
 		style::al_top);
@@ -177,106 +120,30 @@ void FillDonateInfoBox(
 	box->verticalLayout()->add(
 		object_ptr<Ui::FlatLabel>(
 			box->verticalLayout(),
-			whitegram
-				? tr::wg_SupportBoxInfo()
-				: tr::white_SupportBoxInfo(),
+			tr::wg_SupportBoxInfo(),
 			st::starrefCenteredText),
 		st::boxRowPadding);
 
 	Ui::AddSkip(box->verticalLayout());
 	Ui::AddSkip(box->verticalLayout());
 
-	if (whitegram) {
-		const auto username = u"WhiteGram_Support_bot"_q;
-		const auto contactLabel = box->verticalLayout()->add(
-			object_ptr<Ui::FlatLabel>(
-				box->verticalLayout(),
-				st::starrefCenteredText),
-			st::boxRowPadding);
-		contactLabel->setMarkedText(
-			tr::wg_SupportBoxContactInfo(
-				tr::now,
-				lt_item,
-				Ui::Text::Link(
-					u"@WhiteGram_Support_bot"_q,
-					controller->session().createInternalLinkFull(username)),
-				tr::rich),
-			Core::TextContext({
-				.session = &controller->session(),
-			}));
-	} else {
-		Ui::AddSkip(box->verticalLayout());
-
-		auto emojiHelper = Ui::Text::CustomEmojiHelper();
-		const auto tonSymbol = emojiHelper.paletteDependent({
-			.factory = [=]
-			{
-				return Ui::Earn::IconCurrencyTwoTone(
-					st::boxDividerLabel.style.font,
-					st::boxDividerLabel.textFg->c);
-			},
-			.margin = st::channelEarnCurrencyLearnMargins
-		});
-
-		const auto dollarAmount = RCManager::getInstance().donateAmountUsd().prepend("$");
-		const auto tonAmount = RCManager::getInstance().donateAmountTon();
-		const auto rubleAmount = RCManager::getInstance().donateAmountRub().append("₽");
-
-		const auto innerText = TextWithEntities{}.append(tonSymbol).append(tonAmount).append(", ").append(rubleAmount);
-		const auto str = tr::white_SupportBoxMakeDonationInfo(
-			tr::now,
-			lt_amount1,
-			TextWithEntities{dollarAmount},
-			lt_amount2,
-			innerText,
-			tr::rich);
-
-		box->verticalLayout()->add(InfoRow(
+	const auto username = u"WhiteGram_Support_bot"_q;
+	const auto contactLabel = box->verticalLayout()->add(
+		object_ptr<Ui::FlatLabel>(
 			box->verticalLayout(),
-			&controller->session(),
-			tr::white_SupportBoxMakeDonationHeader(tr::now),
-			str,
-			&st::menuIconEarn,
-			emojiHelper.context()));
-
-		Ui::AddSkip(box->verticalLayout());
-
-		const auto username = (type == DonateType::Extera)
-			? QString("@ayugramOwner")
-			: RCManager::getInstance().donateUsername();
-		auto usernameTrimmed = username;
-		if (usernameTrimmed.startsWith('@')) {
-			usernameTrimmed.remove(0, 1);
-		}
-		const TextWithEntities proofText = tr::white_SupportBoxSendProofInfo(
+			st::starrefCenteredText),
+		st::boxRowPadding);
+	contactLabel->setMarkedText(
+		tr::wg_SupportBoxContactInfo(
 			tr::now,
 			lt_item,
-			Ui::Text::Link(username, controller->session().createInternalLinkFull(usernameTrimmed)),
-			tr::rich);
-		box->verticalLayout()->add(InfoRow(
-			box->verticalLayout(),
-			&controller->session(),
-			tr::white_SupportBoxSendProofHeader(tr::now),
-			proofText,
-			&st::menuIconPhoto,
-			Core::TextContext({
-				.session = std::move(&controller->session()),
-			})));
-
-		Ui::AddSkip(box->verticalLayout());
-
-		box->verticalLayout()->add(InfoRow(
-			box->verticalLayout(),
-			&controller->session(),
-			tr::white_SupportBoxReceiveBadgeHeader(tr::now),
-			TextWithEntities{
-				tr::white_SupportBoxReceiveBadgeInfo(tr::now)
-			},
-			&st::menuIconStarRefShare,
-			Core::TextContext({
-				.session = std::move(&controller->session()),
-			})));
-	}
+			Ui::Text::Link(
+				u"@WhiteGram_Support_bot"_q,
+				controller->session().createInternalLinkFull(username)),
+			tr::rich),
+		Core::TextContext({
+			.session = &controller->session(),
+		}));
 
 	const auto closeButton = box->addButton(tr::lng_close(), [=] { box->closeBox(); });
 	const auto buttonWidth = box->width()

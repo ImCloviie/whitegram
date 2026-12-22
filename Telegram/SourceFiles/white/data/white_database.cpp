@@ -11,7 +11,13 @@
 
 #include "white/data/entities.h"
 #include "white/libs/sqlite/sqlite_orm.h"
+#include "base/call_delayed.h"
+#include "base/openssl_help.h"
+#include "base/random.h"
 #include "base/unixtime.h"
+#include "core/application.h"
+
+#include <openssl/evp.h>
 
 using namespace sqlite_orm;
 auto storage = make_storage(
@@ -221,6 +227,224 @@ void runMigrations(decltype(storage) &storage) {
 }
 
 namespace WhiteDatabase {
+namespace {
+
+// Text of the saved messages is sealed with AES-256-GCM under a key made
+// from the local key of the profile, so it is as protected as the cache.
+constexpr auto kSealPrefix = "wgenc1:";
+constexpr auto kNonceSize = 12;
+constexpr auto kTagSize = 16;
+constexpr auto kSealBatch = 100;
+constexpr auto kSealDelay = crl::time(30);
+// The database is free for the interface most of the time.
+constexpr auto kSealRestFactor = 4;
+// WHY: sealing writes from its own connection. A slow disk may hold the
+// lock for seconds, and a message that gives up waiting would be lost.
+constexpr auto kBusyTimeout = 15000;
+
+QByteArray SealKey;
+
+[[nodiscard]] QByteArray SealBytes(
+		const QByteArray &plain,
+		const QByteArray &key) {
+	Expects(!key.isEmpty());
+
+	auto nonce = QByteArray(kNonceSize, Qt::Uninitialized);
+	base::RandomFill(nonce.data(), nonce.size());
+	auto encrypted = QByteArray(plain.size(), Qt::Uninitialized);
+	auto tag = QByteArray(kTagSize, Qt::Uninitialized);
+	const auto context = EVP_CIPHER_CTX_new();
+	const auto guard = gsl::finally([&] { EVP_CIPHER_CTX_free(context); });
+	const auto bytes = [](QByteArray &array) {
+		return reinterpret_cast<uchar*>(array.data());
+	};
+	auto length = 0;
+	if (!context
+		|| EVP_EncryptInit_ex(
+			context,
+			EVP_aes_256_gcm(),
+			nullptr,
+			reinterpret_cast<const uchar*>(key.constData()),
+			bytes(nonce)) != 1
+		|| EVP_EncryptUpdate(
+			context,
+			bytes(encrypted),
+			&length,
+			reinterpret_cast<const uchar*>(plain.constData()),
+			plain.size()) != 1
+		|| EVP_EncryptFinal_ex(context, bytes(encrypted) + length, &length) != 1
+		|| EVP_CIPHER_CTX_ctrl(
+			context,
+			EVP_CTRL_GCM_GET_TAG,
+			kTagSize,
+			tag.data()) != 1) {
+		throw std::runtime_error("could not seal the message text");
+	}
+	return kSealPrefix + (nonce + tag + encrypted).toBase64();
+}
+
+[[nodiscard]] std::optional<QByteArray> OpenBytes(const QByteArray &sealed) {
+	auto data = QByteArray::fromBase64(sealed.mid(int(strlen(kSealPrefix))));
+	if (SealKey.isEmpty() || data.size() < kNonceSize + kTagSize) {
+		return std::nullopt;
+	}
+	auto nonce = data.left(kNonceSize);
+	auto tag = data.mid(kNonceSize, kTagSize);
+	const auto encrypted = data.mid(kNonceSize + kTagSize);
+	auto plain = QByteArray(encrypted.size(), Qt::Uninitialized);
+	const auto context = EVP_CIPHER_CTX_new();
+	const auto guard = gsl::finally([&] { EVP_CIPHER_CTX_free(context); });
+	auto length = 0;
+	if (!context
+		|| EVP_DecryptInit_ex(
+			context,
+			EVP_aes_256_gcm(),
+			nullptr,
+			reinterpret_cast<const uchar*>(SealKey.constData()),
+			reinterpret_cast<const uchar*>(nonce.constData())) != 1
+		|| EVP_DecryptUpdate(
+			context,
+			reinterpret_cast<uchar*>(plain.data()),
+			&length,
+			reinterpret_cast<const uchar*>(encrypted.constData()),
+			encrypted.size()) != 1
+		|| EVP_CIPHER_CTX_ctrl(
+			context,
+			EVP_CTRL_GCM_SET_TAG,
+			kTagSize,
+			tag.data()) != 1
+		|| EVP_DecryptFinal_ex(
+			context,
+			reinterpret_cast<uchar*>(plain.data()) + length,
+			&length) != 1) {
+		return std::nullopt;
+	}
+	return plain;
+}
+
+template <typename Container>
+[[nodiscard]] QByteArray ToBytes(const Container &value) {
+	return QByteArray(value.data(), int(value.size()));
+}
+
+template <typename Container>
+void Seal(Container &value, const QByteArray &key) {
+	const auto sealed = SealBytes(ToBytes(value), key);
+	value = Container(sealed.begin(), sealed.end());
+}
+
+// Rows written before sealing are returned as they are.
+template <typename Container>
+[[nodiscard]] bool Open(Container &value) {
+	const auto bytes = ToBytes(value);
+	if (!bytes.startsWith(kSealPrefix)) {
+		return true;
+	}
+	const auto opened = OpenBytes(bytes);
+	if (!opened) {
+		return false;
+	}
+	value = Container(opened->begin(), opened->end());
+	return true;
+}
+
+template <typename Message>
+[[nodiscard]] Message Sealed(const Message &message) {
+	auto result = message;
+	Seal(result.text, SealKey);
+	Seal(result.textEntities, SealKey);
+	return result;
+}
+
+// Rows of a profile that was reset can't be opened anymore, they are skipped.
+template <typename Message>
+[[nodiscard]] std::vector<Message> Opened(std::vector<Message> list) {
+	list.erase(ranges::remove_if(list, [](Message &message) {
+		return !Open(message.text) || !Open(message.textEntities);
+	}), end(list));
+	return list;
+}
+
+template <typename Message>
+[[nodiscard]] bool SealOldBatch(
+		decltype(storage) &db,
+		const QByteArray &key) {
+	// The last checked row, kept as a "schema version" of this table. Rows
+	// are numbered in order, so a finished one is never read again.
+	constexpr auto kProgressId = std::is_same_v<Message, DeletedMessage>
+		? 2
+		: 3;
+	const auto progress = db.get_pointer<SchemaVersion>(kProgressId);
+	const auto after = ID(progress ? progress->version : 0);
+	const auto rows = db.select(
+		columns(
+			column<Message>(&Message::fakeId),
+			column<Message>(&Message::text),
+			column<Message>(&Message::textEntities)),
+		where(column<Message>(&Message::fakeId) > after),
+		order_by(column<Message>(&Message::fakeId)),
+		limit(kSealBatch));
+	if (rows.empty()) {
+		return false;
+	}
+	db.begin_transaction();
+	for (auto [id, text, entities] : rows) {
+		if (ToBytes(text).startsWith(kSealPrefix)) {
+			continue;
+		}
+		Seal(text, key);
+		Seal(entities, key);
+		db.update_all(
+			set(
+				assign(column<Message>(&Message::text), text),
+				assign(column<Message>(&Message::textEntities), entities)),
+			where(column<Message>(&Message::fakeId) == id));
+	}
+	db.replace(SchemaVersion{ kProgressId, int(std::get<0>(rows.back())) });
+	db.commit();
+	return true;
+}
+
+// WHY: a database of several gigabytes takes many minutes of disk writes, so
+// they go through a connection of their own and never on the main thread.
+void SealOldRows(
+		std::shared_ptr<decltype(storage)> db,
+		const QByteArray &key) {
+	crl::async([=] {
+		const auto started = crl::now();
+		auto more = false;
+		try {
+			const auto deleted = SealOldBatch<DeletedMessage>(*db, key);
+			const auto edited = SealOldBatch<EditedMessage>(*db, key);
+			more = deleted || edited;
+		} catch (std::exception &ex) {
+			try {
+				db->rollback();
+			} catch (...) {
+			}
+			LOG(("Failed to seal saved messages: %1").arg(ex.what()));
+		}
+		if (!more) {
+			return;
+		}
+		const auto rest = kSealRestFactor * (crl::now() - started);
+		crl::on_main([=] {
+			if (Core::IsAppLaunched()) {
+				base::call_delayed(
+					std::max(kSealDelay, rest),
+					&Core::App(),
+					[=] { SealOldRows(db, key); });
+			}
+		});
+	});
+}
+
+} // namespace
+
+void unlock(const QByteArray &key) {
+	SealKey = key;
+	SealOldRows(std::make_shared<decltype(storage)>(storage), key);
+}
 
 void moveCurrentDatabase() {
 	const auto time = base::unixtime::now();
@@ -239,6 +463,11 @@ void moveCurrentDatabase() {
 }
 
 void initialize() {
+	// The text that was there before sealing must not stay in free pages.
+	storage.on_open = [](sqlite3 *db) {
+		sqlite3_exec(db, "PRAGMA secure_delete = ON", nullptr, nullptr, nullptr);
+		sqlite3_busy_timeout(db, kBusyTimeout);
+	};
 	try {
 		storage.sync_schema(true);
 
@@ -259,7 +488,7 @@ void initialize() {
 void addEditedMessage(const EditedMessage &message) {
 	try {
 		storage.begin_transaction();
-		storage.insert(message);
+		storage.insert(Sealed(message));
 		storage.commit();
 	} catch (std::exception &ex) {
 		try {
@@ -271,17 +500,22 @@ void addEditedMessage(const EditedMessage &message) {
 }
 
 std::vector<EditedMessage> getEditedMessages(ID userId, ID dialogId, ID messageId, ID minId, ID maxId, int totalLimit) {
-	return storage.get_all<EditedMessage>(
-		where(
-			column<EditedMessage>(&EditedMessage::userId) == userId and
-			column<EditedMessage>(&EditedMessage::dialogId) == dialogId and
-			column<EditedMessage>(&EditedMessage::messageId) == messageId and
-			(column<EditedMessage>(&EditedMessage::fakeId) > minId or minId == 0) and
-			(column<EditedMessage>(&EditedMessage::fakeId) < maxId or maxId == 0)
-		),
-		order_by(column<EditedMessage>(&EditedMessage::fakeId)).desc(),
-		limit(totalLimit)
-	);
+	try {
+		return Opened(storage.get_all<EditedMessage>(
+			where(
+				column<EditedMessage>(&EditedMessage::userId) == userId and
+				column<EditedMessage>(&EditedMessage::dialogId) == dialogId and
+				column<EditedMessage>(&EditedMessage::messageId) == messageId and
+				(column<EditedMessage>(&EditedMessage::fakeId) > minId or minId == 0) and
+				(column<EditedMessage>(&EditedMessage::fakeId) < maxId or maxId == 0)
+			),
+			order_by(column<EditedMessage>(&EditedMessage::fakeId)).desc(),
+			limit(totalLimit)
+		));
+	} catch (std::exception &ex) {
+		LOG(("Failed to get edited messages: %1").arg(ex.what()));
+		return {};
+	}
 }
 
 bool hasRevisions(ID userId, ID dialogId, ID messageId) {
@@ -304,7 +538,7 @@ bool hasRevisions(ID userId, ID dialogId, ID messageId) {
 void addDeletedMessage(const DeletedMessage &message) {
 	try {
 		storage.begin_transaction();
-		storage.insert(message);
+		storage.insert(Sealed(message));
 		storage.commit();
 	} catch (std::exception &ex) {
 		try {
@@ -316,41 +550,39 @@ void addDeletedMessage(const DeletedMessage &message) {
 }
 
 std::vector<DeletedMessage> getDeletedMessages(ID userId, ID dialogId, ID topicId, ID minId, ID maxId, int totalLimit, const std::string &searchQuery) {
-	if (searchQuery.empty()) {
-		return storage.get_all<DeletedMessage>(
-			where(
-				column<DeletedMessage>(&DeletedMessage::userId) == userId and
-				column<DeletedMessage>(&DeletedMessage::dialogId) == dialogId and
-				(column<DeletedMessage>(&DeletedMessage::topicId) == topicId or topicId == 0) and
-				(column<DeletedMessage>(&DeletedMessage::messageId) > minId or minId == 0) and
-				(column<DeletedMessage>(&DeletedMessage::messageId) < maxId or maxId == 0)
-			),
-			order_by(column<DeletedMessage>(&DeletedMessage::messageId)).desc(),
-			limit(totalLimit)
-		);
-	}
-
-	std::string escaped;
-	escaped.reserve(searchQuery.size());
-	for (const auto c : searchQuery) {
-		if (c == '%' || c == '_' || c == '\\') {
-			escaped += '\\';
-		}
-		escaped += c;
-	}
-	const auto pattern = "%" + escaped + "%";
-	return storage.get_all<DeletedMessage>(
-		where(
+	try {
+		const auto condition = where(
 			column<DeletedMessage>(&DeletedMessage::userId) == userId and
 			column<DeletedMessage>(&DeletedMessage::dialogId) == dialogId and
 			(column<DeletedMessage>(&DeletedMessage::topicId) == topicId or topicId == 0) and
 			(column<DeletedMessage>(&DeletedMessage::messageId) > minId or minId == 0) and
-			(column<DeletedMessage>(&DeletedMessage::messageId) < maxId or maxId == 0) and
-			like(column<DeletedMessage>(&DeletedMessage::text), pattern, "\\")
-		),
-		order_by(column<DeletedMessage>(&DeletedMessage::messageId)).desc(),
-		limit(totalLimit)
-	);
+			(column<DeletedMessage>(&DeletedMessage::messageId) < maxId or maxId == 0)
+		);
+		const auto order = order_by(
+			column<DeletedMessage>(&DeletedMessage::messageId)).desc();
+		if (searchQuery.empty()) {
+			return Opened(storage.get_all<DeletedMessage>(
+				condition,
+				order,
+				limit(totalLimit)));
+		}
+
+		// The text is sealed, so the database can't search in it.
+		const auto query = QString::fromStdString(searchQuery);
+		auto result = Opened(storage.get_all<DeletedMessage>(condition, order));
+		result.erase(ranges::remove_if(result, [&](const DeletedMessage &message) {
+			return !QString::fromStdString(message.text).contains(
+				query,
+				Qt::CaseInsensitive);
+		}), end(result));
+		if (int(result.size()) > totalLimit) {
+			result.resize(totalLimit);
+		}
+		return result;
+	} catch (std::exception &ex) {
+		LOG(("Failed to get deleted messages: %1").arg(ex.what()));
+		return {};
+	}
 }
 
 bool hasDeletedMessages(ID userId, ID dialogId, ID topicId) {

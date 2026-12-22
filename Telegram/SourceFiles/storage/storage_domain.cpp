@@ -16,6 +16,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/details/storage_file_utilities.h"
 #include "storage/serialize_common.h"
 #include "tgw/tgw_storage.h"
+#include "white/features/spaces/spaces.h"
+
+#include <openssl/sha.h>
 
 namespace Storage {
 
@@ -250,6 +253,34 @@ void WriteKeyData(
 
 } // namespace
 
+namespace {
+
+// The wrap a passcode has to open in the profile of the given folder. A file
+// in the legacy shape is skipped: a profile migrates on its first start.
+[[nodiscard]] std::unique_ptr<PasscodeWrap> ReadWrapIn(
+		const QString &folder,
+		const QString &dataName) {
+	FileReadDescriptor file;
+	const auto path = folder + u"tdata/"_q;
+	if (!ReadFile(file, ComputeKeyName(dataName), path)) {
+		return nullptr;
+	}
+	auto data = KeyData();
+	auto infoEncrypted = QByteArray();
+	const auto read = ReadKeyData(file.stream, data, infoEncrypted);
+	if (read != ReadKeyDataResult::Success || data.legacy) {
+		return nullptr;
+	}
+	for (auto &wrap : data.passcodeWraps) {
+		if (wrap.generation == data.committed) {
+			return std::make_unique<PasscodeWrap>(std::move(wrap));
+		}
+	}
+	return nullptr;
+}
+
+} // namespace
+
 PasscodeVerification::PasscodeVerification(quint64 nonce)
 : _nonce(nonce) {
 }
@@ -263,6 +294,8 @@ PasscodeDerivation::PasscodeDerivation(
 
 PasscodeDerivation::PasscodeDerivation(PasscodeDerivation &&other) noexcept
 : _wrap(base::take(other._wrap))
+, _others(base::take(other._others))
+, _opened(std::exchange(other._opened, -1))
 , _passcode(base::take(other._passcode))
 , _key(base::take(other._key))
 , _cleansed(base::take(other._cleansed)) {
@@ -272,6 +305,8 @@ PasscodeDerivation &PasscodeDerivation::operator=(
 		PasscodeDerivation &&other) noexcept {
 	cleanse();
 	_wrap = base::take(other._wrap);
+	_others = base::take(other._others);
+	_opened = std::exchange(other._opened, -1);
 	_passcode = base::take(other._passcode);
 	_key = base::take(other._key);
 	_cleansed = base::take(other._cleansed);
@@ -290,11 +325,79 @@ void PasscodeDerivation::run() {
 		return;
 	}
 	_key = CreatePasscodeKey(_passcode, _wrap->salt, _wrap->kdf);
+	tryOthers();
 	cleanse();
 }
 
+void PasscodeDerivation::tryOthers() {
+	if (!_wrap->keyEncrypted.isEmpty()
+		&& UnwrapLocalKey(_wrap->keyEncrypted, _key)) {
+		return;
+	}
+	for (auto i = 0, count = int(_others.size()); i != count; ++i) {
+		const auto &wrap = *_others[i].wrap;
+		auto key = CreatePasscodeKey(_passcode, wrap.salt, wrap.kdf);
+		if (UnwrapLocalKey(wrap.keyEncrypted, key)) {
+			_opened = i;
+			_key = std::move(key);
+			return;
+		}
+	}
+}
+
+bool PasscodeDerivation::openedOther() const {
+	return (_opened >= 0);
+}
+
+QString PasscodeDerivation::otherFolder() const {
+	Expects(openedOther());
+
+	return _others[_opened].folder;
+}
+
+QByteArray PasscodeDerivation::serializeForHandOver() const {
+	Expects(openedOther());
+	Expects(_key != nullptr);
+
+	const auto &wrap = *_others[_opened].wrap;
+	auto result = QByteArray();
+	// One allocation, so no part of the key is left in a freed buffer.
+	result.reserve(1024);
+	QDataStream stream(&result, QIODevice::WriteOnly);
+	stream.setVersion(QDataStream::Qt_5_1);
+	stream
+		<< wrap.kdf.kind
+		<< wrap.kdf.memory
+		<< wrap.kdf.time
+		<< wrap.kdf.parallel
+		<< wrap.salt;
+	_key->write(stream);
+	return result;
+}
+
+PasscodeDerivation PasscodeDerivation::FromHandOver(
+		const QByteArray &serialized) {
+	auto wrap = std::make_unique<PasscodeWrap>();
+	QDataStream stream(serialized);
+	stream.setVersion(QDataStream::Qt_5_1);
+	stream
+		>> wrap->kdf.kind
+		>> wrap->kdf.memory
+		>> wrap->kdf.time
+		>> wrap->kdf.parallel
+		>> wrap->salt;
+	auto key = Serialize::read<MTP::AuthKey::Data>(stream);
+	auto result = PasscodeDerivation(std::move(wrap), QByteArray());
+	if (stream.status() == QDataStream::Ok && stream.atEnd()) {
+		result._key = std::make_shared<MTP::AuthKey>(key);
+	}
+	OPENSSL_cleanse(key.data(), key.size());
+	result._cleansed = true;
+	return result;
+}
+
 bool PasscodeDerivation::empty() const {
-	return _passcode.isEmpty();
+	return _passcode.isEmpty() && !_key;
 }
 
 MTP::AuthKeyPtr PasscodeDerivation::keyFor(const PasscodeWrap &wrap) {
@@ -436,8 +539,9 @@ void Domain::installLegacyWrap(
 MTP::AuthKeyPtr Domain::installPasscodeWrap(
 		KeyData &data,
 		PasscodeDerivation &derived,
-		quint32 generation) const {
-	Expects(_localKey != nullptr);
+		quint32 generation,
+		const MTP::AuthKeyPtr &localKey) const {
+	Expects(localKey != nullptr);
 	Expects(!derived.empty());
 	Expects(derived._wrap && derived._wrap->keyEncrypted.isEmpty());
 
@@ -449,8 +553,8 @@ MTP::AuthKeyPtr Domain::installPasscodeWrap(
 			).arg(wrap.kdf.kind));
 		return nullptr;
 	}
-	wrap.keyEncrypted = WrapLocalKey(_localKey, wrapKey);
-	if (!WrapOpensLocalKey(wrap.keyEncrypted, wrapKey, _localKey)) {
+	wrap.keyEncrypted = WrapLocalKey(localKey, wrapKey);
+	if (!WrapOpensLocalKey(wrap.keyEncrypted, wrapKey, localKey)) {
 		LOG(("App Error: a fresh passcode wrap does not open the local key."));
 		return nullptr;
 	}
@@ -477,7 +581,7 @@ void Domain::migrateFromLegacy(const QByteArray &passcode) {
 		_keyData->committed = 0;
 	} else {
 		auto fresh = prepareNewWrap(passcode);
-		if (!installPasscodeWrap(*_keyData, fresh, 1)) {
+		if (!installPasscodeWrap(*_keyData, fresh, 1, _localKey)) {
 			return;
 		}
 		dropOpenWrap(*_keyData);
@@ -856,13 +960,91 @@ PasscodeDerivation Domain::prepareOpen(const QByteArray &passcode) const {
 	return PasscodeDerivation(wrapToOpen(), passcode);
 }
 
+void Domain::addOthers(PasscodeDerivation &derived) const {
+	for (const auto &folder : WhiteFeatures::Spaces::OtherFolders()) {
+		if (auto wrap = ReadWrapIn(folder, _dataName)) {
+			derived._others.push_back({ folder, std::move(wrap) });
+		}
+	}
+}
+
+PasscodeDerivation Domain::prepareUnlock(const QByteArray &passcode) const {
+	auto result = prepareOpen(passcode);
+	addOthers(result);
+	return result;
+}
+
 PasscodeDerivation Domain::prepareNewWrap(const QByteArray &passcode) const {
-	return PasscodeDerivation(
+	auto result = PasscodeDerivation(
 		std::make_unique<PasscodeWrap>(PasscodeWrap{
 			.kdf = DefaultPasscodeKdf(),
 			.salt = RandomSalt(),
 		}),
 		passcode);
+	addOthers(result);
+	return result;
+}
+
+PasscodeDerivation Domain::prepareNewProfile(
+		const QByteArray &passcode) const {
+	auto result = prepareNewWrap(passcode);
+	if (auto wrap = wrapToOpen()) {
+		result._others.push_back({ cWorkingDir(), std::move(wrap) });
+	}
+	return result;
+}
+
+// The new profile gets a random local key that only the passcode opens and
+// one account nobody is signed in to, the same state a last logout leaves.
+SetPasscodeResult Domain::createProfile(
+		const QString &folder,
+		PasscodeDerivation derived) const {
+	if (!hasPasscode() || !appLockEnabled() || _keyData->legacy) {
+		return SetPasscodeResult::Failed;
+	} else if (derived.openedOther()) {
+		return SetPasscodeResult::Taken;
+	}
+	auto pass = QByteArray(MTP::AuthKey::kSize, Qt::Uninitialized);
+	base::RandomFill(pass.data(), pass.size());
+	const auto localKey = CreateLocalKey(pass, RandomSalt());
+	OPENSSL_cleanse(pass.data(), pass.size());
+
+	auto data = KeyData();
+	const auto wrapKey = installPasscodeWrap(data, derived, 1, localKey);
+	if (!wrapKey) {
+		return SetPasscodeResult::Failed;
+	}
+	dropOpenWrap(data);
+	data.committed = 1;
+
+	EncryptedDescriptor info(3 * sizeof(qint32));
+	info.stream << qint32(1) << qint32(0) << qint32(0);
+
+	const auto path = folder + u"tdata/"_q;
+	if (!QDir().mkpath(path)) {
+		return SetPasscodeResult::Failed;
+	}
+	FileWriteDescriptor file(ComputeKeyName(_dataName), path, true);
+	WriteKeyData(file, data, PrepareEncrypted(info, localKey));
+	const auto written = file.finish();
+	const auto wrap = written ? ReadWrapIn(folder, _dataName) : nullptr;
+	return (wrap && WrapOpensLocalKey(wrap->keyEncrypted, wrapKey, localKey))
+		? SetPasscodeResult::Success
+		: SetPasscodeResult::Failed;
+}
+
+QByteArray Domain::deriveKey(const QByteArray &label) const {
+	Expects(_localKey != nullptr);
+
+	const auto key = _localKey->data();
+	auto result = QByteArray(SHA256_DIGEST_LENGTH, Qt::Uninitialized);
+	auto context = SHA256_CTX();
+	SHA256_Init(&context);
+	SHA256_Update(&context, label.constData(), label.size());
+	SHA256_Update(&context, key.data(), key.size());
+	SHA256_Final(reinterpret_cast<uchar*>(result.data()), &context);
+	OPENSSL_cleanse(&context, sizeof(context));
+	return result;
 }
 
 // The only decisions this makes before the derivation runs are which wrap the
@@ -967,6 +1149,8 @@ SetPasscodeResult Domain::changePasscode(
 		return SetPasscodeResult::NeedsVerification;
 	} else if (derived) {
 		return installPasscode(*derived, !_keyData->passcodeWraps.empty());
+	} else if (WhiteFeatures::Spaces::LockRequired()) {
+		return SetPasscodeResult::Failed;
 	}
 	auto updated = *_keyData;
 	updated.passcodeWraps.clear();
@@ -988,9 +1172,19 @@ SetPasscodeResult Domain::changePasscode(
 SetPasscodeResult Domain::installPasscode(
 		PasscodeDerivation &derived,
 		bool keepOpenWrap) {
+	if (!derived._key && !derived._cleansed) {
+		derived.run();
+	}
+	if (derived.openedOther()) {
+		return SetPasscodeResult::Taken;
+	}
 	const auto generation = _keyData->committed + 1;
 	auto staged = *_keyData;
-	const auto wrapKey = installPasscodeWrap(staged, derived, generation);
+	const auto wrapKey = installPasscodeWrap(
+		staged,
+		derived,
+		generation,
+		_localKey);
 	if (!wrapKey) {
 		return SetPasscodeResult::Failed;
 	} else if (!writeKeyDataChecked(staged)) {
@@ -1064,6 +1258,8 @@ SetPasscodeResult Domain::setAppLockEnabled(
 	} else if ((enabled && !hasWrap)
 		|| (!enabled && hasWrap && !accepts(verification))) {
 		return SetPasscodeResult::NeedsVerification;
+	} else if (!enabled && WhiteFeatures::Spaces::LockRequired()) {
+		return SetPasscodeResult::Failed;
 	}
 	auto updated = *_keyData;
 	if (enabled) {
@@ -1095,6 +1291,10 @@ SetPasscodeResult Domain::setAppLockEnabled(
 // checked so failure does not claim the passcode was removed.
 void Domain::clearPasscodeAfterReset() {
 	Expects(_localKey != nullptr);
+
+	if (WhiteFeatures::Spaces::LockRequired()) {
+		return;
+	}
 
 	auto updated = *_keyData;
 	updated.legacy = false;

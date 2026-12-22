@@ -30,6 +30,7 @@
 #include "data/data_document_media.h"
 #include "white/features/music/music_service.h"
 #include "white/features/music/karaoke_style.h"
+#include "white/features/music/voice_volume.h"
 #include "white/features/glass_effect/glass_effect.h"
 #include "data/data_file_origin.h"
 #include "data/data_session.h"
@@ -60,11 +61,16 @@
 #include "ui/widgets/menu/menu_action.h"
 #include "ui/widgets/menu/menu_common.h"
 #include "ui/widgets/popup_menu.h"
+#include "window/window_controller.h"
 #include "window/window_session_controller.h"
 #include "mainwindow.h"
 
+#include <QContextMenuEvent>
+#include <QGuiApplication>
 #include <QPainterPath>
+#include <QScreen>
 #include <QSvgRenderer>
+#include <QWheelEvent>
 #include <QtWidgets/QApplication>
 
 namespace WhiteUi {
@@ -84,6 +90,11 @@ constexpr auto kBlurredCoverSize = 64;
 constexpr auto kBlurRadius = 14;
 constexpr auto kMarqueeHold = crl::time(1400);
 constexpr auto kMarqueeSpeed = 40; // pixels per second
+// A drag has to end this far outside of Telegram to take the island out.
+constexpr auto kTakeOutDistance = 40;
+
+// WHY: every window has its own island, only one of them may float over all applications.
+QPointer<MusicIsland> OnTopIsland;
 
 [[nodiscard]] const style::TextStyle &TitleStyle() {
 	return st::musicIslandTitleStyle;
@@ -321,6 +332,29 @@ void PaintNoCover(QPainter &p, const QRectF &rect, const QColor &color) {
 		&& (!lyrics->isWindow() || !island->window()->isActiveWindow());
 }
 
+[[nodiscard]] QPoint ClampedTopLeft(
+		QPoint topLeft,
+		QSize outer,
+		const QRect &area) {
+	const auto margin = std::max(0, int(st::musicIslandShadow / 2));
+	const auto left = area.x() + margin;
+	const auto top = area.y() + margin;
+	return QPoint(
+		std::clamp(
+			topLeft.x(),
+			left,
+			std::max(left, area.x() + area.width() - outer.width() - margin)),
+		std::clamp(
+			topLeft.y(),
+			top,
+			std::max(top, area.y() + area.height() - outer.height() - margin)));
+}
+
+[[nodiscard]] QScreen *ScreenAt(QPoint global) {
+	const auto screen = QGuiApplication::screenAt(global);
+	return screen ? screen : QGuiApplication::primaryScreen();
+}
+
 } // namespace
 
 MusicIsland::MusicIsland(
@@ -328,6 +362,7 @@ MusicIsland::MusicIsland(
 	not_null<Window::SessionController*> controller)
 : RpWidget(parent)
 , _controller(controller)
+, _home(parent)
 , _playback(std::make_unique<Media::View::PlaybackProgress>()) {
 	setCursor(style::cur_default);
 	hide();
@@ -371,6 +406,10 @@ MusicIsland::MusicIsland(
 	_hoverPoll.setSingleShot(false);
 	connect(&_hoverPoll, &QTimer::timeout, this, [=] {
 		if (_shown) {
+			if (isWindow() && !_drag && _placedIn != area()) {
+				// A screen was unplugged or changed its size.
+				updatePosition();
+			}
 			pollHover();
 		}
 	});
@@ -403,10 +442,9 @@ rpl::producer<bool> MusicIsland::shownChanges() const {
 bool MusicIsland::fitsInParent() const {
 	const auto expanded = ScaledSize(ExpandedSize());
 	const auto margin = 2 * st::musicIslandScreenMargin;
-	const auto parent = parentWidget();
-	return parent
-		&& (parent->width() >= expanded.width() + margin)
-		&& (parent->height() >= expanded.height() + margin);
+	const auto place = area();
+	return (place.width() >= expanded.width() + margin)
+		&& (place.height() >= expanded.height() + margin);
 }
 
 void MusicIsland::refresh() {
@@ -498,6 +536,11 @@ void MusicIsland::setupSettings() {
 		_forceExpanded = false;
 		_hovered = false;
 		updateExpanded();
+	}, lifetime());
+
+	Core::App().passcodeLockChanges(
+	) | rpl::on_next([=](bool) {
+		checkVisibility();
 	}, lifetime());
 
 	Core::App().settings().songVolumeChanges(
@@ -654,7 +697,54 @@ void MusicIsland::handleStateUpdate(const Media::Player::TrackState &state) {
 	update();
 }
 
+QRect MusicIsland::area() const {
+	if (!isWindow()) {
+		return _home ? _home->rect() : QRect();
+	}
+	const auto name = Whitegram::Music::Style().islandScreen;
+	for (const auto screen : QGuiApplication::screens()) {
+		if (!name.isEmpty() && screen->name() == name) {
+			return screen->availableGeometry();
+		}
+	}
+	const auto screen = _home
+		? _home->screen()
+		: QGuiApplication::primaryScreen();
+	return screen ? screen->availableGeometry() : QRect();
+}
+
+void MusicIsland::applyOnTop() {
+	const auto wanted = Whitegram::Music::Style().islandOnTop
+		&& _controller->isPrimary();
+	if (wanted && !OnTopIsland) {
+		OnTopIsland = this;
+	} else if (!wanted && OnTopIsland == this) {
+		OnTopIsland = nullptr;
+	}
+	const auto onTop = (OnTopIsland == this);
+	if (onTop == isWindow()) {
+		return;
+	}
+	toggleShown(false);
+	_shownAnimation.stop();
+	WhiteFeatures::GlassEffect::DropSpotBackdrop(this);
+	setAttribute(Qt::WA_TranslucentBackground, onTop);
+	setAttribute(Qt::WA_NoSystemBackground, onTop);
+	setAttribute(Qt::WA_ShowWithoutActivating, onTop);
+	// WHY: with Telegram as the owner Windows would hide the island together with a minimized Telegram.
+	setParent(
+		onTop ? nullptr : _home.data(),
+		onTop
+			? (Qt::Tool
+				| Qt::WindowStaysOnTopHint
+				| Qt::FramelessWindowHint
+				| Qt::NoDropShadowWindowHint
+				| Qt::WindowDoesNotAcceptFocus)
+			: Qt::WindowFlags());
+}
+
 void MusicIsland::checkVisibility() {
+	applyOnTop();
 	const auto &settings = WhiteSettings::getInstance();
 	const auto type = AudioMsgId::Type::Song;
 	const auto player = Media::Player::instance();
@@ -668,7 +758,14 @@ void MusicIsland::checkVisibility() {
 		&& (current == state.id)
 		&& !Media::Player::IsStoppedOrStopping(state.state);
 
-	toggleShown(settings.musicIslandEnabled() && active && fitsInParent());
+	const auto allowed = isWindow()
+		? (!Core::App().passcodeLocked()
+			&& !(_lyricsWindow && _lyricsWindow->shown()))
+		: !Whitegram::Music::Style().islandOnTop;
+	toggleShown(settings.musicIslandEnabled()
+		&& active
+		&& allowed
+		&& fitsInParent());
 }
 
 void MusicIsland::toggleShown(bool shown) {
@@ -757,21 +854,12 @@ void MusicIsland::updatePosition() {
 		update();
 		return;
 	}
-	auto position = freeTopLeft(outer);
-	if (const auto parent = parentWidget()) {
-		// Keep the whole island (including its shadow padding) inside the
-		// window when it grows from a free position near an edge.
-		const auto clampMargin = std::max(0, int(st::musicIslandShadow / 2));
-		position.setX(std::clamp(
-			position.x(),
-			clampMargin,
-			std::max(clampMargin, parent->width() - outer.width() - clampMargin)));
-		position.setY(std::clamp(
-			position.y(),
-			clampMargin,
-			std::max(clampMargin, parent->height() - outer.height() - clampMargin)));
-	}
-	setGeometry(QRect(position, outer));
+	_placedIn = area();
+	// Keep the whole island (including its shadow padding) inside the
+	// window when it grows from a free position near an edge.
+	setGeometry(QRect(
+		ClampedTopLeft(freeTopLeft(outer), outer, _placedIn),
+		outer));
 
 	// Hover is updated from the OS pointer via pollHover() and the native
 	// enter/move/leave handlers, never by re-reading QCursor during this
@@ -847,10 +935,7 @@ QSize MusicIsland::islandSize(float64 expand) const {
 }
 
 QPoint MusicIsland::freeTopLeft(QSize outer) const {
-	const auto parent = parentWidget();
-	if (!parent) {
-		return QPoint();
-	}
+	const auto bounds = area();
 	const auto margin = std::max(0, int(st::musicIslandShadow / 2));
 	const auto collapsed = CollapsedOuterSize();
 	const auto &settings = WhiteSettings::getInstance();
@@ -864,24 +949,21 @@ QPoint MusicIsland::freeTopLeft(QSize outer) const {
 		const auto start = center - pill / 2;
 		return (center < full / 2) ? start : (start + pill - size);
 	};
-	return QPoint(
+	return bounds.topLeft() + QPoint(
 		place(
 			settings.musicIslandFreeX(),
-			parent->width(),
+			bounds.width(),
 			collapsed.width(),
 			outer.width()),
 		place(
 			settings.musicIslandFreeY(),
-			parent->height(),
+			bounds.height(),
 			collapsed.height(),
 			outer.height()));
 }
 
-void MusicIsland::saveFreePosition() {
-	const auto parent = parentWidget();
-	if (!parent) {
-		return;
-	}
+void MusicIsland::saveFreePosition(QPoint topLeft, const QRect &area) {
+	const auto local = topLeft - area.topLeft();
 	// WHY: the stored point is the collapsed pill's center; the card grows
 	// from the nearest window edge, so drop spot == collapsed spot.
 	const auto margin = std::max(0, int(st::musicIslandShadow / 2));
@@ -900,8 +982,8 @@ void MusicIsland::saveFreePosition() {
 			center - margin,
 			std::max(1, full - 2 * margin));
 	};
-	const auto x = stored(pos().x(), width(), parent->width(), collapsed.width());
-	const auto y = stored(pos().y(), height(), parent->height(), collapsed.height());
+	const auto x = stored(local.x(), width(), area.width(), collapsed.width());
+	const auto y = stored(local.y(), height(), area.height(), collapsed.height());
 	auto &islandSettings = WhiteSettings::getInstance();
 	islandSettings.setMusicIslandPosition(4);
 	islandSettings.setMusicIslandFreeX(x);
@@ -1479,6 +1561,9 @@ void MusicIsland::showTrackMessage() {
 	}
 	const auto item = _controller->session().data().message(_contextId);
 	if (item) {
+		if (isWindow()) {
+			_controller->window().activate();
+		}
 		_controller->showMessage(item);
 	}
 }
@@ -1718,7 +1803,8 @@ void MusicIsland::paintShadow(QPainter &p, const Layout &layout) const {
 
 void MusicIsland::paintBackground(QPainter &p, const Layout &layout) {
 	const auto &look = Whitegram::Music::Style();
-	const auto glass = look.islandGlass;
+	// There is no chat to blur behind an island over other applications.
+	const auto glass = look.islandGlass && !isWindow();
 	if (glass) {
 		// The snapshot is in widget pixels, so it is painted without the island scale.
 		const auto scale = IslandScale();
@@ -2317,13 +2403,54 @@ void MusicIsland::toggleRepeat() {
 	update();
 }
 
-void MusicIsland::showMenuBelow(const QRectF &anchor) {
+void MusicIsland::watchMenu() {
 	_menu->setDestroyedCallback(crl::guard(this, [=] {
 		crl::on_main(this, [=] {
 			updateExpanded();
 			update();
 		});
 	}));
+}
+
+void MusicIsland::contextMenuEvent(QContextMenuEvent *e) {
+	if (!_shown
+		|| _drag
+		|| !_controller->isPrimary()
+		|| partAt(e->pos()) == Part::None) {
+		return;
+	}
+	const auto id = Lang::GetInstance().id();
+	const auto baseId = Lang::GetInstance().baseId();
+	const auto ru = id.startsWith(u"ru"_q) || baseId.startsWith(u"ru"_q);
+	const auto onTop = isWindow();
+	_menu = base::make_unique_q<Ui::PopupMenu>(
+		this,
+		st::popupMenuWithIcons);
+	_menu->addAction(
+		(onTop
+			? (ru
+				? QString::fromUtf8("Вернуть в Telegram")
+				: QString("Return to Telegram"))
+			: (ru
+				? QString::fromUtf8("Поверх всех окон")
+				: QString("On top of all windows"))),
+		[=] {
+			// WHY: the switch replaces the native window that owns this menu.
+			crl::on_main(this, [=] {
+				Whitegram::Music::UpdateStyle([&](auto &style) {
+					style.islandOnTop = !onTop;
+				});
+			});
+		},
+		onTop ? &st::menuIconUnpin : &st::menuIconPin);
+	watchMenu();
+	_menu->popup(e->globalPos());
+	updateExpanded();
+	update();
+}
+
+void MusicIsland::showMenuBelow(const QRectF &anchor) {
+	watchMenu();
 	_menu->setForcedOrigin(Ui::PanelAnimation::Origin::TopRight);
 	const auto scale = IslandScale();
 	_menu->popup(mapToGlobal(QPoint(
@@ -2604,18 +2731,11 @@ void MusicIsland::mouseMoveEvent(QMouseEvent *e) {
 		// widget can resize (expand) mid-drag, and the anchor keeps the pill
 		// under the finger instead of leaping under the mouse.
 		auto target = _dragStartPosition + (e->globalPos() - _downGlobalPoint);
-		if (const auto parent = parentWidget()) {
-			const auto margin = std::max(0, int(st::musicIslandShadow / 2));
-			target.setX(std::clamp(
-				target.x(),
-				margin,
-				std::max(margin, parent->width() - width() - margin)));
-			target.setY(std::clamp(
-				target.y(),
-				margin,
-				std::max(margin, parent->height() - height() - margin)));
-		}
-		move(target);
+		const auto screen = isWindow() ? ScreenAt(e->globalPos()) : nullptr;
+		move(ClampedTopLeft(
+			target,
+			size(),
+			screen ? screen->availableGeometry() : area()));
 		return;
 	}
 
@@ -2670,7 +2790,22 @@ void MusicIsland::mouseReleaseEvent(QMouseEvent *e) {
 			_mouseGrabbed = false;
 			releaseMouse();
 		}
-		saveFreePosition();
+		if (isWindow()) {
+			dropOverWindows(pos(), e->globalPos());
+		} else if (_home
+			&& _controller->isPrimary()
+			&& !_home->window()->frameGeometry().marginsAdded(
+				QMargins(1, 1, 1, 1) * style::ConvertScale(kTakeOutDistance)
+			).contains(e->globalPos())) {
+			const auto cursor = e->globalPos();
+			const auto topLeft = cursor - _downPoint;
+			// WHY: the switch replaces the native window that is handling this event.
+			crl::on_main(this, [=] {
+				dropOverWindows(topLeft, cursor);
+			});
+		} else {
+			saveFreePosition(pos(), area());
+		}
 		updatePosition();
 		updateHovered(mapFromGlobal(QCursor::pos()));
 		return;
@@ -2679,6 +2814,36 @@ void MusicIsland::mouseReleaseEvent(QMouseEvent *e) {
 		activate(part, e->pos());
 	}
 	update();
+}
+
+void MusicIsland::dropOverWindows(QPoint topLeft, QPoint cursor) {
+	const auto screen = ScreenAt(cursor);
+	if (!screen) {
+		return;
+	}
+	const auto place = screen->availableGeometry();
+	const auto target = ClampedTopLeft(topLeft, size(), place);
+	// WHY: the switch collapses the island, so its place is saved at the dropped size.
+	saveFreePosition(target, place);
+	Whitegram::Music::UpdateStyle([&](auto &style) {
+		style.islandOnTop = true;
+		style.islandScreen = screen->name();
+	});
+}
+
+void MusicIsland::wheelEvent(QWheelEvent *e) {
+	const auto part = partAt(e->position().toPoint());
+	if (!_shown || (part != Part::Volume && part != Part::VolumeToggle)) {
+		e->ignore();
+		return;
+	}
+	if (!_volumeDragging) {
+		applySongVolume(Whitegram::Music::VolumeAfterWheel(
+			songVolume(),
+			e->angleDelta().y()));
+		Core::App().saveSettingsDelayed();
+	}
+	e->accept();
 }
 
 void MusicIsland::enterEventHook(QEnterEvent *e) {
@@ -3045,7 +3210,15 @@ void MusicIsland::openLyricsWindow() {
 		return;
 	}
 	pushLyricsToWindow();
+	if (isWindow()) {
+		// A maximized Telegram shows the karaoke inside of itself.
+		const auto main = _controller->widget();
+		if (main->isMaximized() || main->isFullScreen()) {
+			_controller->window().activate();
+		}
+	}
 	_lyricsWindow->toggle(true);
+	checkVisibility();
 }
 
 void MusicIsland::ensureLyricsWindow() {
@@ -3055,6 +3228,9 @@ void MusicIsland::ensureLyricsWindow() {
 			return;
 		}
 		_lyricsWindow = Ui::CreateChild<LyricsWindow>(body);
+		_lyricsWindow->shownValue() | rpl::on_next([=](bool) {
+			checkVisibility();
+		}, lifetime());
 		const auto weak = base::make_weak(this);
 		_lyricsWindow->setPositionCallback([weak] {
 			const auto strong = weak.get();
@@ -3094,7 +3270,7 @@ void MusicIsland::paintLyrics(
 	p.setOpacity(shown);
 	const auto &s = WhiteSettings::getInstance();
 	const auto keywordOn = s.musicLyricsKeyword();
-	const auto glass = Whitegram::Music::Style().islandGlass;
+	const auto glass = Whitegram::Music::Style().islandGlass && !isWindow();
 	const auto playback = playbackPositionMs();
 	const auto position = playback + (_lyricsWindow ? _lyricsWindow->lyricsOffset() : 0);
 	const auto beat = lyricsPulse(playback);

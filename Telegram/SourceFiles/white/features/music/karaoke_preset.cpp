@@ -222,6 +222,8 @@ KaraokeStyle ParseKaraokeStyle(const QJsonObject &json) {
 	number("islandScale", result.islandScale, 80, 150);
 	flag("islandGlass", result.islandGlass);
 	number("islandGlassTint", result.islandGlassTint, 0, 90);
+	flag("islandOnTop", result.islandOnTop);
+	result.islandScreen = json.value(u"islandScreen"_q).toString();
 
 	const auto elements = json.value(u"elements"_q).toObject();
 	for (auto i = 0; i != kKaraokeElementCount; ++i) {
@@ -339,6 +341,8 @@ QJsonObject SerializeKaraokeStyle(const KaraokeStyle &style) {
 		{ u"islandScale"_q, style.islandScale },
 		{ u"islandGlass"_q, style.islandGlass },
 		{ u"islandGlassTint"_q, style.islandGlassTint },
+		{ u"islandOnTop"_q, style.islandOnTop },
+		{ u"islandScreen"_q, style.islandScreen },
 		{ u"elements"_q, elements },
 		{ u"effects"_q, effects },
 		{ u"lyricsColor"_q, style.lyricsColor.isValid() ? style.lyricsColor.name() : QString() },
@@ -402,6 +406,8 @@ KaraokeStyle AppliedKaraokePreset(const KaraokeStyle &current, const KaraokeStyl
 	result.islandScale = current.islandScale;
 	result.islandGlass = current.islandGlass;
 	result.islandGlassTint = current.islandGlassTint;
+	result.islandOnTop = current.islandOnTop;
+	result.islandScreen = current.islandScreen;
 	return result;
 }
 

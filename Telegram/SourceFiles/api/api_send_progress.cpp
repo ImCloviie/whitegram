@@ -119,7 +119,7 @@ void SendProgressManager::send(const Key &key, int progress) {
 
 	if (!WhiteSettings::ghost(_session).shouldSendUploadProgressForPeer(key.history->peer->id.value))
 	{
-		DEBUG_LOG(("[AyuGram] Don't send upload progress"));
+		DEBUG_LOG(("[Whitegram] Don't send upload progress"));
 		return;
 	}
 

@@ -36,6 +36,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "wallet/wallet_session.h"
 #include "wallet/wallet_unlock.h"
 
+#include "white/features/spaces/spaces.h"
 #include "styles/style_chat.h"
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
@@ -163,6 +164,8 @@ void ChangeLocalPasscode(
 				*verification);
 			auto result = (written == Storage::SetPasscodeResult::NeedsVerification)
 				? Result::Stale
+				: (written == Storage::SetPasscodeResult::Taken)
+				? Result::PasscodeTaken
 				: Result::PasscodeFailed;
 			if (written == Storage::SetPasscodeResult::Success) {
 				const auto committed = !replacement
@@ -629,11 +632,14 @@ void WalletPasscodeChangeBox(
 				return;
 			case Result::VaultFailed:
 			case Result::PasscodeFailed:
+			case Result::PasscodeTaken:
 				state->typed.clear();
 				setBusy(false);
 				first->showError();
 				fields.showError((result == Result::VaultFailed)
 					? tr::lng_wallet_protection_error(tr::now)
+					: (result == Result::PasscodeTaken)
+					? WhiteFeatures::Spaces::TakenText()
 					: Lang::Hard::SecureSaveError());
 				return;
 			}

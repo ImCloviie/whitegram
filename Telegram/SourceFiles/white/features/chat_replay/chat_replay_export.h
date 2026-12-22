@@ -11,6 +11,9 @@ struct EncodeArgs {
 	crl::time duration = 0;
 	Fn<void(QImage &frame, crl::time now)> paint;
 	Fn<bool(float progress)> progress;
+	// Interleaved stereo; the video is silent without it.
+	std::vector<int16> sound;
+	int soundRate = 0;
 };
 
 struct Encoded {

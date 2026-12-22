@@ -5,6 +5,7 @@
 #include "styles/palette.h"
 #include "ui/effects/animation_value.h"
 #include "ui/painter.h"
+#include "white/features/mini_games/chess_pieces.h"
 #include "white/features/mini_games/mini_games_state.h"
 
 #include "styles/style_basic.h"
@@ -14,179 +15,13 @@
 namespace WhiteFeatures::MiniGames {
 namespace {
 
-constexpr auto kOutline = 0.035;
+// Pieces up to this size stand in a list, not on a board.
+constexpr auto kIconSize = 20;
 
 [[nodiscard]] float64 Luminance(const QColor &color) {
 	return 0.299 * color.redF()
 		+ 0.587 * color.greenF()
 		+ 0.114 * color.blueF();
-}
-
-void AddBase(QPainterPath &path, float64 left) {
-	path.addRoundedRect(
-		QRectF(left, 0.80, 1. - 2 * left, 0.10),
-		0.03,
-		0.03);
-}
-
-void AddPolygon(QPainterPath &path, std::initializer_list<QPointF> points) {
-	auto polygon = QPolygonF();
-	for (const auto &point : points) {
-		polygon.push_back(point);
-	}
-	path.addPolygon(polygon);
-	path.closeSubpath();
-}
-
-void AddCircle(QPainterPath &path, QPointF center, float64 radius) {
-	path.addEllipse(center, radius, radius);
-}
-
-[[nodiscard]] QPainterPath MakePawn() {
-	auto path = QPainterPath();
-	AddCircle(path, { 0.5, 0.30 }, 0.13);
-	path.addEllipse(QPointF(0.5, 0.44), 0.15, 0.04);
-	AddPolygon(
-		path,
-		{
-			{ 0.42, 0.42 },
-			{ 0.58, 0.42 },
-			{ 0.66, 0.80 },
-			{ 0.34, 0.80 },
-		});
-	AddBase(path, 0.24);
-	return path;
-}
-
-[[nodiscard]] QPainterPath MakeRook() {
-	auto path = QPainterPath();
-	path.addRect(QRectF(0.28, 0.16, 0.10, 0.12));
-	path.addRect(QRectF(0.45, 0.16, 0.10, 0.12));
-	path.addRect(QRectF(0.62, 0.16, 0.10, 0.12));
-	path.addRect(QRectF(0.28, 0.26, 0.44, 0.10));
-	AddPolygon(
-		path,
-		{
-			{ 0.34, 0.36 },
-			{ 0.66, 0.36 },
-			{ 0.70, 0.80 },
-			{ 0.30, 0.80 },
-		});
-	AddBase(path, 0.22);
-	return path;
-}
-
-[[nodiscard]] QPainterPath MakeKnight() {
-	auto path = QPainterPath();
-	AddPolygon(
-		path,
-		{
-			{ 0.30, 0.80 },
-			{ 0.34, 0.62 },
-			{ 0.46, 0.48 },
-			{ 0.38, 0.46 },
-			{ 0.26, 0.52 },
-			{ 0.20, 0.44 },
-			{ 0.32, 0.28 },
-			{ 0.40, 0.14 },
-			{ 0.46, 0.22 },
-			{ 0.56, 0.18 },
-			{ 0.68, 0.30 },
-			{ 0.72, 0.52 },
-			{ 0.70, 0.80 },
-		});
-	AddBase(path, 0.22);
-	return path;
-}
-
-[[nodiscard]] QPainterPath MakeBishop() {
-	auto path = QPainterPath();
-	AddCircle(path, { 0.5, 0.15 }, 0.045);
-	path.addEllipse(QPointF(0.5, 0.38), 0.13, 0.20);
-	path.addEllipse(QPointF(0.5, 0.59), 0.16, 0.04);
-	AddPolygon(
-		path,
-		{
-			{ 0.43, 0.58 },
-			{ 0.57, 0.58 },
-			{ 0.68, 0.80 },
-			{ 0.32, 0.80 },
-		});
-	AddBase(path, 0.22);
-	return path;
-}
-
-[[nodiscard]] QPainterPath MakeQueen() {
-	auto path = QPainterPath();
-	AddPolygon(
-		path,
-		{
-			{ 0.24, 0.30 },
-			{ 0.34, 0.52 },
-			{ 0.40, 0.24 },
-			{ 0.47, 0.50 },
-			{ 0.50, 0.20 },
-			{ 0.53, 0.50 },
-			{ 0.60, 0.24 },
-			{ 0.66, 0.52 },
-			{ 0.76, 0.30 },
-			{ 0.68, 0.80 },
-			{ 0.32, 0.80 },
-		});
-	AddCircle(path, { 0.24, 0.27 }, 0.04);
-	AddCircle(path, { 0.40, 0.21 }, 0.04);
-	AddCircle(path, { 0.50, 0.17 }, 0.04);
-	AddCircle(path, { 0.60, 0.21 }, 0.04);
-	AddCircle(path, { 0.76, 0.27 }, 0.04);
-	AddBase(path, 0.22);
-	return path;
-}
-
-[[nodiscard]] QPainterPath MakeKing() {
-	auto path = QPainterPath();
-	path.addRect(QRectF(0.47, 0.08, 0.06, 0.22));
-	path.addRect(QRectF(0.41, 0.13, 0.18, 0.06));
-	path.addEllipse(QPointF(0.5, 0.42), 0.22, 0.13);
-	AddPolygon(
-		path,
-		{
-			{ 0.29, 0.44 },
-			{ 0.71, 0.44 },
-			{ 0.66, 0.80 },
-			{ 0.34, 0.80 },
-		});
-	AddBase(path, 0.20);
-	return path;
-}
-
-[[nodiscard]] QPainterPath MakePath(Chess::Piece piece) {
-	auto path = [&] {
-		switch (piece) {
-		case Chess::Piece::Pawn: return MakePawn();
-		case Chess::Piece::Knight: return MakeKnight();
-		case Chess::Piece::Bishop: return MakeBishop();
-		case Chess::Piece::Rook: return MakeRook();
-		case Chess::Piece::Queen: return MakeQueen();
-		case Chess::Piece::King: return MakeKing();
-		case Chess::Piece::None: break;
-		}
-		return QPainterPath();
-	}();
-	path.setFillRule(Qt::WindingFill);
-	return path.simplified();
-}
-
-[[nodiscard]] const QPainterPath &PiecePath(Chess::Piece piece) {
-	static const auto paths = std::array<QPainterPath, 7>{
-		MakePath(Chess::Piece::None),
-		MakePath(Chess::Piece::Pawn),
-		MakePath(Chess::Piece::Knight),
-		MakePath(Chess::Piece::Bishop),
-		MakePath(Chess::Piece::Rook),
-		MakePath(Chess::Piece::Queen),
-		MakePath(Chess::Piece::King),
-	};
-	return paths[int(piece)];
 }
 
 } // namespace
@@ -289,29 +124,12 @@ void PaintPiece(
 		Chess::Piece piece,
 		Chess::Color color,
 		const Palette &palette) {
-	if (piece == Chess::Piece::None) {
-		return;
-	}
-	const auto white = (color == Chess::Color::White);
-	const auto fill = white ? palette.pieceLight : palette.pieceDark;
-	const auto line = white ? palette.pieceDark : palette.pieceLight;
-	auto hq = PainterHighQualityEnabler(p);
-	p.save();
-	p.translate(rect.topLeft());
-	p.scale(rect.width(), rect.height());
-	// Flat pieces keep a hairline of their own color: no gaps.
-	auto pen = QPen(palette.flatPieces ? fill : line, kOutline);
-	pen.setJoinStyle(Qt::RoundJoin);
-	p.setPen(pen);
-	p.setBrush(fill);
-	p.drawPath(PiecePath(piece));
-	if (piece == Chess::Piece::Bishop) {
-		p.drawLine(QPointF(0.47, 0.30), QPointF(0.56, 0.42));
-	} else if (piece == Chess::Piece::Knight) {
-		p.setBrush(line);
-		p.drawEllipse(QPointF(0.40, 0.31), 0.012, 0.012);
-	}
-	p.restore();
+	const auto outline = palette.flatPieces
+		? Chess::Outline::None
+		: (rect.width() <= Scaled(kIconSize))
+		? Chess::Outline::Icon
+		: Chess::Outline::Board;
+	Chess::PaintFigure(p, rect, piece, color, outline);
 }
 
 void PaintFlag(QPainter &p, QRectF rect, const Palette &palette) {

@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "platform/win/launcher_win.h"
 
+#include "white/features/spaces/spaces.h"
+
 #include "core/crash_reports.h"
 #include "core/update_checker.h"
 #include "base/platform/base_platform_file_utilities.h"
@@ -39,7 +41,7 @@ void WriteUpdateLog(const QString &installLogPath, const QString &status) {
 		}
 	}
 	content += u"\nUpdate launcher: %1\n"_q.arg(status).toUtf8();
-	const auto directory = cWorkingDir() + u"DebugLogs"_q;
+	const auto directory = WhiteFeatures::Spaces::RootDir() + u"DebugLogs"_q;
 	if (!QDir().mkpath(directory)) {
 		return;
 	}
@@ -222,7 +224,7 @@ bool Launcher::launchUpdater(UpdaterLaunch action) {
 	}
 	if (customWorkingDir()) {
 		pushArgument(u"-workdir"_q);
-		pushArgument('"' + cWorkingDir() + '"');
+		pushArgument('"' + WhiteFeatures::Spaces::RootDir() + '"');
 	}
 	if (cDataFile() != u"data"_q) {
 		pushArgument(u"-key"_q);
@@ -263,7 +265,7 @@ bool Launcher::launchUpdater(UpdaterLaunch action) {
 
 bool Launcher::installProtectedUpdate() {
 	const auto executable = cExeDir() + cExeName();
-	const auto package = ReadyUpdatePackagePath(cWorkingDir());
+	const auto package = ReadyUpdatePackagePath(WhiteFeatures::Spaces::RootDir());
 	const auto parameters = u"-installupdate \""_q
 		+ QDir::toNativeSeparators(package)
 		+ '"'
@@ -315,7 +317,7 @@ bool Launcher::installProtectedUpdate() {
 }
 
 bool Launcher::relaunchAfterUpdate(bool installed) {
-	base::Platform::DeleteDirectory(cWorkingDir() + u"tupdates"_q);
+	base::Platform::DeleteDirectory(WhiteFeatures::Spaces::RootDir() + u"tupdates"_q);
 	_updateFailed = !installed;
 	return launchUpdater(UpdaterLaunch::JustRelaunch);
 }
@@ -327,7 +329,7 @@ bool Launcher::launch(
 		return QDir::toNativeSeparators(path).toStdWString();
 	};
 	const auto nativeBinaryPath = convertPath(binaryPath);
-	const auto nativeWorkingDir = convertPath(cWorkingDir());
+	const auto nativeWorkingDir = convertPath(WhiteFeatures::Spaces::RootDir());
 	const auto arguments = argumentsList.join(' ');
 
 	DEBUG_LOG(("Application Info: executing %1 %2"
@@ -349,7 +351,7 @@ bool Launcher::launch(
 	if (int64(result) < 32) {
 		DEBUG_LOG(("Application Error: failed to execute %1, working directory: '%2', result: %3"
 			).arg(binaryPath
-			).arg(cWorkingDir()
+			).arg(WhiteFeatures::Spaces::RootDir()
 			).arg(int64(result)
 			));
 		return false;

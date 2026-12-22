@@ -147,6 +147,9 @@ struct KaraokeStyle {
 	bool islandGlass = false;
 	// Percent of the cover colour over the island glass.
 	int islandGlassTint = 45;
+	// The island as its own window over all applications, and the screen it was dropped on.
+	bool islandOnTop = false;
+	QString islandScreen;
 
 	std::array<KaraokeElementLook, kKaraokeElementCount> elements = DefaultKaraokeElements();
 	std::array<KaraokeEffectLook, kKaraokeEffectCount> effects = DefaultKaraokeEffects();

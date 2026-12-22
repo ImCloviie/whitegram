@@ -39,6 +39,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "platform/mac/global_menu_mac.h"
 #endif // Q_OS_MACOS
 
+#include "white/features/spaces/spaces.h"
 #include "white/features/tg_ws_proxy/tg_ws_proxy.h"
 
 #include <QtCore/QLockFile>
@@ -127,7 +128,8 @@ Sandbox::Sandbox(int &argc, char **argv)
 
 int Sandbox::start() {
 	{
-		const auto d = QFile::encodeName(QDir(cWorkingDir()).absolutePath());
+		const auto d = QFile::encodeName(
+			QDir(WhiteFeatures::Spaces::RootDir()).absolutePath());
 		char h[33] = { 0 };
 		hashMd5Hex(d.constData(), d.size(), h);
 		_localServerName = Platform::SingleInstanceLocalServerName(h);
@@ -151,7 +153,9 @@ int Sandbox::start() {
 		hashMd5Hex(d.constData(), d.size(), h.data());
 		_lockFile = std::make_unique<QLockFile>(QDir::tempPath() + '/' + h + '-' + cGUIDStr());
 		_lockFile->setStaleLockTime(0);
+		// The process that started this one holds the lock until it quits.
 		if (!_lockFile->tryLock()
+			&& !WhiteFeatures::Spaces::Resuming()
 			&& Launcher::Instance().customWorkingDir()) {
 			// On Windows, QLockFile has problems detecting a stale lock
 			// if the machine's hostname contains characters outside the US-ASCII character set.
@@ -210,8 +214,12 @@ int Sandbox::start() {
 		manager.setRestartHint(QSessionManager::RestartNever);
 	});
 
-	LOG(("Connecting local socket to %1...").arg(_localServerName));
-	_localSocket.connectToServer(_localServerName);
+	if (WhiteFeatures::Spaces::Resuming()) {
+		InvokeQueued(this, [=] { startAsFirstInstance(); });
+	} else {
+		LOG(("Connecting local socket to %1...").arg(_localServerName));
+		_localSocket.connectToServer(_localServerName);
+	}
 
 	if (QuitOnStartRequested) {
 		closeApplication();
@@ -458,6 +466,24 @@ void Sandbox::socketError(QLocalSocket::LocalSocketError e) {
 		LOG(("Socket connect error %1, starting server and app...").arg(e));
 	}
 	_localSocket.close();
+
+	startAsFirstInstance();
+}
+
+void Sandbox::releaseSingleInstance() {
+	_localServer.close();
+}
+
+void Sandbox::claimSingleInstance() {
+	if (!_localServer.isListening()
+		&& !_localServer.listen(_localServerName)) {
+		LOG(("Failed to start listening to %1 server again: %2"
+			).arg(_localServerName, _localServer.errorString()));
+	}
+}
+
+void Sandbox::startAsFirstInstance() {
+	if (Quitting()) return;
 
 	// Local server does not work in WinRT build.
 #ifndef Q_OS_WINRT

@@ -74,6 +74,10 @@ public:
 
 	MTP::ProxyData sandboxProxy() const;
 
+	// The process that opens another profile takes the instance name over.
+	void releaseSingleInstance();
+	void claimSingleInstance();
+
 	static Sandbox &Instance() {
 		Expects(QCoreApplication::instance() != nullptr);
 
@@ -118,6 +122,7 @@ private:
 	uint64 execExternal(const QString &cmd);
 
 	// Single instance application
+	void startAsFirstInstance();
 	void socketConnected();
 	void socketError(QLocalSocket::LocalSocketError e);
 	void socketDisconnected();

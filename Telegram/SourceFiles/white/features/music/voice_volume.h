@@ -24,4 +24,7 @@ void SetPlayerVolume(AudioMsgId::Type type, float64 volume);
 void RememberPlayerVolume(AudioMsgId::Type type, float64 volume);
 [[nodiscard]] rpl::producer<> PlayerVolumeChanges();
 
+// The volume after the mouse wheel turned by this angle delta over a volume bar.
+[[nodiscard]] float64 VolumeAfterWheel(float64 volume, int delta);
+
 } // namespace Whitegram::Music

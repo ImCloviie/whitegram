@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "core/launcher.h"
 
+#include "white/features/spaces/spaces.h"
+
 #include "platform/platform_launcher.h"
 #include "platform/platform_specific.h"
 #include "base/options.h"
@@ -164,7 +166,7 @@ void ComputeExternalUpdater() {
 }
 
 QString InstallBetaVersionsSettingPath() {
-	return cWorkingDir() + u"tdata/devversion"_q;
+	return WhiteFeatures::Spaces::RootDir() + u"tdata/devversion"_q;
 }
 
 void WriteInstallBetaVersionsSetting() {
@@ -429,7 +431,8 @@ int Launcher::exec() {
 	if (!UpdaterDisabled() && cRestartingUpdate()) {
 		DEBUG_LOG(("Sandbox Info: executing updater to install update."));
 		if (!launchUpdater(UpdaterLaunch::PerformUpdate)) {
-			base::Platform::DeleteDirectory(cWorkingDir() + u"tupdates/temp"_q);
+			base::Platform::DeleteDirectory(
+				WhiteFeatures::Spaces::RootDir() + u"tupdates/temp"_q);
 		}
 	} else if (cRestarting()) {
 		DEBUG_LOG(("Sandbox Info: executing Telegram because of restart."));
@@ -504,6 +507,10 @@ bool Launcher::customWorkingDir() const {
 	return !_customWorkingDir.isEmpty();
 }
 
+uint64 Launcher::handOverPipe() const {
+	return _handOverPipe;
+}
+
 void Launcher::prepareSettings() {
 	auto path = base::Platform::CurrentExecutablePath(_argc, _argv);
 	LOG(("Executable path before check: %1").arg(path));
@@ -575,7 +582,7 @@ QByteArray Launcher::instanceHash() const {
 		QByteArray h(32, 0);
 		if (customWorkingDir()) {
 			const auto d = QFile::encodeName(
-				QDir(cWorkingDir()).absolutePath());
+				QDir(WhiteFeatures::Spaces::RootDir()).absolutePath());
 			hashMd5Hex(d.constData(), d.size(), h.data());
 		} else {
 			const auto f = QFile::encodeName(cExeDir() + cExeName());
@@ -606,6 +613,7 @@ void Launcher::processArguments() {
 		{ "-quit"           , KeyFormat::NoValues },
 		{ "-ghost"          , KeyFormat::NoValues },
 		{ "-workdir"        , KeyFormat::OneValue },
+		{ "-resume"         , KeyFormat::OneValue },
 		{ "--"              , KeyFormat::AllLeftValues },
 		{ "-scale"          , KeyFormat::OneValue },
 	};
@@ -659,6 +667,11 @@ void Launcher::processArguments() {
 	if (!_customWorkingDir.isEmpty()) {
 		_customWorkingDir = QDir(_customWorkingDir).absolutePath() + '/';
 	}
+
+	_handOverPipe = parseResult.value(
+		"-resume",
+		{}
+	).join(QString()).toULongLong();
 
 	const auto startUrls = parseResult.value("--", {});
 	gStartUrls = startUrls | ranges::views::transform([&](const QString &url) {

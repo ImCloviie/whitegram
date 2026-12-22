@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "platform/win/windows_app_user_model_id.h"
 
+#include "white/features/spaces/spaces.h"
+
 #include "platform/win/windows_dlls.h"
 #include "platform/win/windows_toast_activator.h"
 #include "base/platform/win/base_windows_winrt.h"
@@ -405,7 +407,7 @@ bool ValidateShortcut() {
 
 	hr = shellLink->SetWorkingDirectory(
 		QDir::toNativeSeparators(
-			QDir(cWorkingDir()).absolutePath()).toStdWString().c_str());
+			QDir(WhiteFeatures::Spaces::RootDir()).absolutePath()).toStdWString().c_str());
 	if (!SUCCEEDED(hr)) {
 		return false;
 	}

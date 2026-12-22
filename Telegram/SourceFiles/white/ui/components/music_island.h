@@ -55,6 +55,8 @@ protected:
 	void mousePressEvent(QMouseEvent *e) override;
 	void mouseMoveEvent(QMouseEvent *e) override;
 	void mouseReleaseEvent(QMouseEvent *e) override;
+	void wheelEvent(QWheelEvent *e) override;
+	void contextMenuEvent(QContextMenuEvent *e) override;
 	void enterEventHook(QEnterEvent *e) override;
 	void leaveEventHook(QEvent *e) override;
 
@@ -140,7 +142,11 @@ private:
 	[[nodiscard]] Layout computeLayout(float64 expand) const;
 	[[nodiscard]] Part partAt(QPoint point) const;
 	[[nodiscard]] QPoint freeTopLeft(QSize outer) const;
-	void saveFreePosition();
+	void saveFreePosition(QPoint topLeft, const QRect &area);
+	// The place the island lives in: the main widget, or a screen when it is over all windows.
+	[[nodiscard]] QRect area() const;
+	void applyOnTop();
+	void dropOverWindows(QPoint topLeft, QPoint cursor);
 	[[nodiscard]] float64 displayedProgress() const;
 	[[nodiscard]] float64 seekProgressFor(QPoint point) const;
 	[[nodiscard]] bool fitsInParent() const;
@@ -172,6 +178,7 @@ private:
 	void showSpeedMenu();
 	void applySpeed(float64 speed);
 	void showMenuBelow(const QRectF &anchor);
+	void watchMenu();
 	[[nodiscard]] bool hasSpeedControl() const;
 	[[nodiscard]] float64 currentSpeed() const;
 
@@ -199,6 +206,8 @@ private:
 		float64 opacity) const;
 
 	const not_null<Window::SessionController*> _controller;
+	const QPointer<QWidget> _home;
+	QRect _placedIn;
 	const std::unique_ptr<Media::View::PlaybackProgress> _playback;
 
 	AudioMsgId _songId;

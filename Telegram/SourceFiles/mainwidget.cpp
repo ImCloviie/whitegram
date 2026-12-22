@@ -524,6 +524,8 @@ MainWidget::MainWidget(
 }
 
 MainWidget::~MainWidget() {
+	// WHY: over all windows the island has no parent to delete it.
+	delete base::take(_musicIsland);
 	if (_controller->activeChatCurrent()) {
 		session().api().saveCurrentDraftToCloud();
 	}
@@ -2045,6 +2047,7 @@ Window::SectionSlideParams MainWidget::prepareShowAnimation(
 		_hider->hide();
 	}
 	const auto musicIslandVisible = (_musicIsland
+		&& !_musicIsland->isWindow()
 		&& !_musicIsland->isHidden());
 	if (musicIslandVisible) {
 		_musicIsland->hide();
@@ -2561,6 +2564,7 @@ QPixmap MainWidget::grabForShowAnimation(const Window::SectionSlideParams &param
 		_hider->hide();
 	}
 	const auto musicIslandVisible = (_musicIsland
+		&& !_musicIsland->isWindow()
 		&& !_musicIsland->isHidden());
 	if (musicIslandVisible) {
 		_musicIsland->hide();

@@ -149,7 +149,7 @@ void collectMedia(not_null<Main::Session*> session, const std::vector<Block> &bl
 		if (uploaded.photo) {
 			result.photos.emplace(id, uploaded.photo);
 		} else {
-			LOG(("AyuForward: failed to transfer photo %1 for rich message").arg(id));
+			LOG(("Forward: failed to transfer photo %1 for rich message").arg(id));
 		}
 	}
 
@@ -184,7 +184,7 @@ void collectMedia(not_null<Main::Session*> session, const std::vector<Block> &bl
 		if (uploaded.document) {
 			result.documents.emplace(id, uploaded.document);
 		} else {
-			LOG(("AyuForward: failed to transfer document %1 for rich message").arg(id));
+			LOG(("Forward: failed to transfer document %1 for rich message").arg(id));
 		}
 	}
 

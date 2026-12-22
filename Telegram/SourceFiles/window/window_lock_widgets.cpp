@@ -28,6 +28,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
 #include "window/window_slide_animation.h"
+#include "white/features/spaces/spaces.h"
 
 #include "styles/style_layers.h"
 #include "styles/style_passcode_box.h"
@@ -48,12 +49,15 @@ PasscodeAttempt TryPasscode(
 	} else if (!passcodeCanTry()) {
 		return PasscodeAttempt::Flood;
 	}
+	WhiteFeatures::Spaces::ClearSwitchFailed();
 	auto utf8 = passcode.toUtf8();
 	const auto cleanse = gsl::finally([&] {
 		OPENSSL_cleanse(utf8.data(), utf8.size());
 	});
 	auto counted = [done = std::move(done)](bool correct) {
-		if (!correct && Core::App().passcodeLocked()) {
+		if (!correct
+			&& Core::App().passcodeLocked()
+			&& !WhiteFeatures::Spaces::SwitchFailed()) {
 			cSetPasscodeBadTries(cPasscodeBadTries() + 1);
 			cSetPasscodeLastTry(crl::now());
 		}
@@ -133,6 +137,15 @@ PasscodeLockWidget::PasscodeLockWidget(
 	_logout->setClickedCallback([=] {
 		window->showLogoutConfirmation();
 	});
+
+	_submit->setText(rpl::combine(
+		tr::lng_passcode_submit(),
+		WhiteFeatures::Spaces::SwitchingValue()
+	) | rpl::map([](const QString &submit, bool switching) {
+		return switching
+			? WhiteFeatures::Spaces::Tr(u"Открываю…"_q, u"Opening…"_q)
+			: submit;
+	}));
 
 	using namespace rpl::mappers;
 	if (Core::App().settings().systemUnlockEnabled()) {
@@ -304,13 +317,18 @@ void PasscodeLockWidget::submit() {
 	case PasscodeAttempt::Busy:
 		return;
 	case PasscodeAttempt::Started:
+		changed();
 		setDeriving(true);
 		return;
 	}
 }
 
 void PasscodeLockWidget::error() {
-	_error = tr::lng_passcode_wrong(tr::now);
+	_error = WhiteFeatures::Spaces::SwitchFailed()
+		? WhiteFeatures::Spaces::Tr(
+			u"Не удалось открыть. Попробуй ещё раз."_q,
+			u"Could not open. Please try again."_q)
+		: tr::lng_passcode_wrong(tr::now);
 	_passcode->selectAll();
 	_passcode->showError();
 	update();

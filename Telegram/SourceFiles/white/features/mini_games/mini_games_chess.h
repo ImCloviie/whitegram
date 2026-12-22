@@ -99,6 +99,7 @@ private:
 	void stepPly(int by);
 	void firePremove();
 	void copyPgn();
+	void makeEdit();
 	void updateReview();
 	void stopReview();
 	void addPracticeButtons(QRect row);

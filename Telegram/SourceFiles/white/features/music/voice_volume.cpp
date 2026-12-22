@@ -16,6 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QSaveFile>
+#include <QtGui/QWheelEvent>
 
 #include <atomic>
 
@@ -139,6 +140,16 @@ rpl::producer<> PlayerVolumeChanges() {
 	return rpl::merge(
 		Core::App().settings().songVolumeChanges() | rpl::to_empty,
 		VoiceVolumeChanges());
+}
+
+float64 VolumeAfterWheel(float64 volume, int delta) {
+	constexpr auto kStep = 0.05;
+	const auto result = std::clamp(
+		volume + kStep * delta / float64(QWheelEvent::DefaultDeltasPerStep),
+		0.,
+		1.);
+	// WHY: rounding leaves a trace above zero, and the mute button would then restore silence.
+	return (result < 0.005) ? 0. : result;
 }
 
 } // namespace Whitegram::Music

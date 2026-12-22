@@ -44,6 +44,8 @@ public:
 
 	[[nodiscard]] bool started() const;
 	[[nodiscard]] Storage::StartResult start(const QByteArray &passcode);
+	[[nodiscard]] Storage::StartResult startWith(
+		Storage::PasscodeDerivation derived);
 
 	// One passcode attempt at a time for the whole application: while the
 	// derivation runs on a worker this returns true, and every further call
@@ -108,8 +110,6 @@ public:
 	[[nodiscard]] int activeForStorage() const;
 
 private:
-	[[nodiscard]] Storage::StartResult startWith(
-		Storage::PasscodeDerivation derived);
 	void activateAfterStarting();
 	void closeAccountWindows(not_null<Main::Account*> account);
 

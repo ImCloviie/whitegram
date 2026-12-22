@@ -3271,7 +3271,7 @@ const auto kWhitegramAppearanceMeta = BuildHelper({
 			"чётко, а запись и скриншоты получают размытое; эффект "
 			"стекла тогда работает только вместе с ASCII-глазом. "
 			"Быстрый переключатель — в боковом меню (включается в "
-			"настройках AyuGram → Боковое меню). При показе экрана "
+			"настройках Whitegram → Боковое меню). При показе экрана "
 			"включается только в звонках Whitegram: чужие программы "
 			"записи не определить."),
 		QString(
@@ -3280,7 +3280,7 @@ const auto kWhitegramAppearanceMeta = BuildHelper({
 			"buttons stay sharp. With \"Sharp for me\" you see everything "
 			"sharp while recordings and screenshots get the blur; the "
 			"glass effect then works only together with the ASCII eye. "
-			"A quick switch is in the side menu (AyuGram settings → "
+			"A quick switch is in the side menu (Whitegram settings → "
 			"Side menu). It turns on by itself only for screen sharing "
 			"in Whitegram calls: other recording apps cannot be "
 			"detected.")));
@@ -4439,6 +4439,27 @@ const auto kWhitegramMusicIslandMeta = BuildHelper({
 		builder.addSubsectionTitle(trWhitegram(
 			QString::fromUtf8("Островок"),
 			QString("Island")));
+		white.addToggle({
+			.id = u"whitegram/karaoke/islandOnTop"_q,
+			.title = trWhitegram(
+				QString::fromUtf8("Поверх всех окон"),
+				QString("On top of all windows")),
+			.getter = [] { return ::Whitegram::Music::Style().islandOnTop; },
+			.setter = [](bool value) {
+				::Whitegram::Music::UpdateStyle([&](auto &style) {
+					style.islandOnTop = value;
+				});
+			},
+			.icon = { &st::menuIconPin },
+			.keywords = {
+				u"top"_q,
+				u"pin"_q,
+				u"dynamic island"_q,
+				QString::fromUtf8("поверх"),
+				QString::fromUtf8("закрепить"),
+				QString::fromUtf8("окно"),
+			},
+		});
 		white.addChooseButton({
 			.id = u"whitegram/musicIslandPosition"_q,
 			.title = trWhitegram(

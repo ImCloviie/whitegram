@@ -39,6 +39,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "wallet/wallet_key_protection.h"
 #include "wallet/wallet_session.h"
 #include "wallet/wallet_vault.h"
+#include "white/features/spaces/spaces.h"
+#include "white/features/spaces/spaces_box.h"
 #include "window/window_session_controller.h"
 
 #include "styles/style_boxes.h"
@@ -618,9 +620,12 @@ void LocalPasscodeEnter::setupContent() {
 				forgetAndCheck();
 				return;
 			case Result::PasscodeFailed:
+			case Result::PasscodeTaken:
 				setDeriving(false);
 				if (weak && weakController) {
-					showFieldError(Lang::Hard::SecureSaveError());
+					showFieldError((result == Result::PasscodeTaken)
+						? WhiteFeatures::Spaces::TakenText()
+						: Lang::Hard::SecureSaveError());
 				}
 				return;
 			case Result::CommitFailed:
@@ -1144,6 +1149,15 @@ void LocalPasscodeManage::setupContent() {
 }
 
 void LocalPasscodeManage::disable() {
+	if (!WhiteFeatures::Spaces::Children().empty()) {
+		controller()->showToast(WhiteFeatures::Spaces::Tr(
+			u"Сначала удали пространства: без пароля их не открыть."_q,
+			u"Delete the spaces first: they need a passcode to open."_q));
+		return;
+	} else if (WhiteFeatures::Spaces::LockRequired()) {
+		controller()->showToast(Lang::Hard::SecureSaveError());
+		return;
+	}
 	setBusy(true);
 	if (Wallet::LiveKeyProtection() == Wallet::VaultKind::Passcode) {
 		checkVaultAndRemove();
@@ -1399,6 +1413,22 @@ void BuildManageContent(
 		},
 		.keywords = { u"password"_q, u"code"_q },
 	});
+
+	if (WhiteFeatures::Spaces::Supported()) {
+		builder.addButton({
+			.id = u"passcode/spaces"_q,
+			.title = rpl::single(WhiteFeatures::Spaces::Tr(
+				u"Пространства"_q,
+				u"Spaces"_q)),
+			.icon = { &st::menuIconStealthLocked },
+			.onClick = [=] {
+				section->touched();
+				WhiteFeatures::Spaces::ShowBox(controller);
+			},
+			.keywords = { u"spaces"_q, u"passcode"_q },
+			.shown = state->appLockOn.value(),
+		});
+	}
 
 	const auto lockApp = builder.addButton({
 		.id = u"passcode/lock-app"_q,

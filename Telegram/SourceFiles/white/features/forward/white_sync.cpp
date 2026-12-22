@@ -900,7 +900,7 @@ bool sendRichMessageSync(not_null<Main::Session*> session,
 			latch->countDown();
 		}).fail([=](const MTP::Error &error)
 		{
-			LOG(("AyuForward: rich message send failed: %1").arg(error.type()));
+			LOG(("Forward: rich message send failed: %1").arg(error.type()));
 			latch->countDown();
 		}).send();
 	});

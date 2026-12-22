@@ -1,5 +1,7 @@
 #include "white/features/self_destruct/self_destruct.h"
 
+#include "white/features/spaces/spaces.h"
+
 #include "white/white_settings.h"
 #include "white/features/self_destruct/self_destruct_box.h"
 #include "white/features/whitegram_e2ee/whitegram_e2ee.h"
@@ -166,10 +168,10 @@ void DeleteLogFiles(const QString &workingDir) {
 	const auto exePath = NativePath(cExeDir() + cExeName());
 	const auto installDir = NativePath(QDir(cExeDir()).absolutePath());
 	const auto installDirSlash = QDir(cExeDir()).absolutePath();
-	const auto workingDir = NativePath(QDir(cWorkingDir()).absolutePath());
-	const auto tdataDir = NativePath(cWorkingDir() + u"tdata"_q);
+	const auto workingDir = NativePath(QDir(WhiteFeatures::Spaces::RootDir()).absolutePath());
+	const auto tdataDir = NativePath(WhiteFeatures::Spaces::RootDir() + u"tdata"_q);
 	const auto safeWipeInstall = IsSafeWipeRoot(cExeDir());
-	const auto safeWipeWorking = (workingDir != installDir) && IsSafeWipeRoot(cWorkingDir());
+	const auto safeWipeWorking = (workingDir != installDir) && IsSafeWipeRoot(WhiteFeatures::Spaces::RootDir());
 
 	// The script is written in UTF-8: without chcp 65001 cmd reads it in
 	// the OEM code page and misses paths with non-ASCII characters.
@@ -336,11 +338,11 @@ exit /b 0
 }
 
 void RunImmediateCleanup() {
-	ShredDirectory(cWorkingDir() + u"tdata"_q);
-	DeleteIfExists(cWorkingDir() + u"DebugLogs"_q);
-	DeleteIfExists(cWorkingDir() + u"tupdates"_q);
-	DeleteLogFiles(cWorkingDir());
-	if (cWorkingDir() != cExeDir()) {
+	ShredDirectory(WhiteFeatures::Spaces::RootDir() + u"tdata"_q);
+	DeleteIfExists(WhiteFeatures::Spaces::RootDir() + u"DebugLogs"_q);
+	DeleteIfExists(WhiteFeatures::Spaces::RootDir() + u"tupdates"_q);
+	DeleteLogFiles(WhiteFeatures::Spaces::RootDir());
+	if (WhiteFeatures::Spaces::RootDir() != cExeDir()) {
 		ShredDirectory(cExeDir() + u"tdata"_q);
 		DeleteIfExists(cExeDir() + u"DebugLogs"_q);
 		DeleteIfExists(cExeDir() + u"tupdates"_q);

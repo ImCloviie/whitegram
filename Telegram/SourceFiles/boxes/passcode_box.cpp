@@ -36,6 +36,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/rect.h"
 
+#include "white/features/spaces/spaces.h"
 #include "styles/style_boxes.h"
 #include "styles/style_layers.h"
 #include "styles/style_passcode_box.h"
@@ -852,6 +853,10 @@ void PasscodeBox::save(bool force) {
 			verification.value_or(Storage::PasscodeVerification()));
 		if (result == Storage::SetPasscodeResult::NeedsVerification) {
 			badOldPasscode();
+			return;
+		} else if (result == Storage::SetPasscodeResult::Taken) {
+			_newError = WhiteFeatures::Spaces::TakenText();
+			update();
 			return;
 		} else if (result == Storage::SetPasscodeResult::Failed) {
 			if (_oldPasscode->isHidden()) {

@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "platform/win/specific_win.h"
 
+#include "white/features/spaces/spaces.h"
+
 #include "platform/win/main_window_win.h"
 #include "platform/win/notifications_manager_win.h"
 #include "platform/win/windows_app_user_model_id.h"
@@ -202,7 +204,7 @@ bool ManageAppLink(
 		if (!silent) LOG(("App Error: could not create instance of IID_IShellLink %1").arg(hr));
 		return false;
 	}
-	QString exe = QDir::toNativeSeparators(cExeDir() + cExeName()), dir = QDir::toNativeSeparators(QDir(cWorkingDir()).absolutePath());
+	QString exe = QDir::toNativeSeparators(cExeDir() + cExeName()), dir = QDir::toNativeSeparators(QDir(WhiteFeatures::Spaces::RootDir()).absolutePath());
 	shellLink->SetArguments(args);
 	shellLink->SetPath(exe.toStdWString().c_str());
 	shellLink->SetWorkingDirectory(dir.toStdWString().c_str());

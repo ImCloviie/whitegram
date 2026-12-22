@@ -118,6 +118,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <ksandbox.h>
 
 // AyuGram includes
+#include "white/features/spaces/spaces.h"
 #include "white/white_infra.h"
 #include "white/white_settings.h"
 #include "white/features/streamer_mode/streamer_mode.h"
@@ -421,6 +422,10 @@ void Application::run() {
 
 	_savedWindows = std::make_unique<Window::SavedWindows>(this);
 
+	if (const auto position = WhiteFeatures::Spaces::HandedPosition()) {
+		settings().setWindowPosition(*position);
+	}
+
 	_windows.emplace(nullptr, std::make_unique<Window::Controller>());
 	setLastActiveWindow(_windows.front().second.get());
 	_windowInSettings = _lastActivePrimaryWindow = _lastActiveWindow;
@@ -477,6 +482,16 @@ void Application::run() {
 
 	DEBUG_LOG(("Application Info: showing."));
 	_lastActivePrimaryWindow->finishFirstShow();
+	if (WhiteFeatures::Spaces::Resuming()) {
+		if (passcodeLocked()) {
+			// The first process sees the exit and reports the failure.
+			LOG(("App Error: the handed over key did not open the profile."));
+			Quit();
+			return;
+		}
+		_lastActivePrimaryWindow->activate();
+		WhiteFeatures::Spaces::NotifyOpened();
+	}
 
 	if (!_lastActivePrimaryWindow->locked() && cStartToSettings()) {
 		_lastActivePrimaryWindow->showSettings();
@@ -587,7 +602,9 @@ void Application::showOpenGLCrashNotification() {
 }
 
 void Application::startDomain() {
-	const auto state = _domain->start(QByteArray());
+	const auto state = WhiteFeatures::Spaces::Resuming()
+		? _domain->startWith(WhiteFeatures::Spaces::TakeDerivation())
+		: _domain->start(QByteArray());
 	if (state != Storage::StartResult::IncorrectPasscodeLegacy) {
 		// In case of non-legacy passcoded app all global settings are ready.
 		startSettingsAndBackground();
@@ -2247,7 +2264,7 @@ void Application::startShortcuts() {
 
 void Application::RegisterUrlScheme() {
 	const auto arguments = Launcher::Instance().customWorkingDir()
-		? u"-workdir \"%1\""_q.arg(cWorkingDir())
+		? u"-workdir \"%1\""_q.arg(WhiteFeatures::Spaces::RootDir())
 		: QString();
 
 	base::Platform::RegisterUrlScheme(base::Platform::UrlSchemeDescriptor{
@@ -2303,6 +2320,17 @@ void Quit(QuitReason reason) {
    SetLaunchState(LaunchState::QuitRequested);
 
    QuitAttempt();
+}
+
+void QuitAfterSwitch() {
+	if (Quitting()) {
+		return;
+	}
+	for (const auto window : QGuiApplication::topLevelWindows()) {
+		window->hide();
+	}
+	SetLaunchState(LaunchState::QuitRequested);
+	QuitAttempt();
 }
 
 bool Quitting() {

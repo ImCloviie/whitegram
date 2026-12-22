@@ -15,6 +15,7 @@
 #include "white/white_settings.h"
 #include "white/features/eye_background/eye_background.h"
 #include "white/features/music/karaoke_style.h"
+#include "white/features/music/voice_volume.h"
 #include "white/features/music/karaoke_effects.h"
 #include "settings.h"
 #include "base/event_filter.h"
@@ -8584,7 +8585,24 @@ void LyricsWindow::activate(Control control, QPoint point) {
 }
 
 void LyricsWindow::wheelEvent(QWheelEvent *e) {
-	if (_geometry.lyrics.contains(e->position())) {
+	const auto control = controlAt(e->position().toPoint());
+	if (control == Control::Volume || control == Control::VolumeIcon) {
+		if (_pressed != Control::Volume) {
+			auto &settings = Core::App().settings();
+			const auto volume = Whitegram::Music::VolumeAfterWheel(
+				settings.songVolume(),
+				e->angleDelta().y());
+			if (volume > 0.) {
+				settings.setRememberedSongVolume(volume);
+			}
+			settings.setSongVolume(volume);
+			if (const auto mixer = Media::Player::mixer()) {
+				mixer->setSongVolume(volume);
+			}
+			Core::App().saveSettingsDelayed();
+			update();
+		}
+	} else if (_geometry.lyrics.contains(e->position())) {
 		_manualOffset -= e->angleDelta().y() * 0.9;
 		_manualUntil = crl::now() + kManualHoldMs;
 	}

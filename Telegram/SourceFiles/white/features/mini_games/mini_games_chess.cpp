@@ -7,6 +7,7 @@
 #include "data/data_user.h"
 #include "main/main_session.h"
 #include "ui/painter.h"
+#include "white/features/mini_games/chess_edit_box.h"
 #include "white/features/mini_games/mini_games_invite.h"
 #include "white/features/mini_games/mini_games_state.h"
 #include "window/window_session_controller.h"
@@ -797,6 +798,38 @@ void ChessWidget::copyPgn() {
 	showError(Tr("Запись партии скопирована (PGN)", "PGN is copied"));
 }
 
+void ChessWidget::makeEdit() {
+	const auto &room = Game().room;
+	const auto &last = _record.positions.back();
+	const auto over = last.inCheck() && last.legalMoves().empty();
+	const auto draw = room.winner.isEmpty();
+	const auto white = (room.winner == u"host"_q) == hostWhite();
+	const auto stopped = draw && (room.reason == u"abandoned"_q);
+	Chess::ShowEdit(controller()->uiShow(), {
+		.record = _record,
+		.lines = _lines,
+		.flipped = !playingWhite(),
+		.ending = stopped
+			? Chess::Ending::Stopped
+			: draw
+			? Chess::Ending::Draw
+			: over
+			? Chess::Ending::Mate
+			: (room.reason == u"timeout"_q)
+			? Chess::Ending::Timeout
+			: Chess::Ending::Resign,
+		.winner = white ? Chess::Color::White : Chess::Color::Black,
+		.title = ResultTitle(room),
+		.score = stopped
+			? QString()
+			: draw
+			? u"\u00BD\u2013\u00BD"_q
+			: white
+			? u"1\u20130"_q
+			: u"0\u20131"_q,
+	});
+}
+
 void ChessWidget::relayout() {
 	const auto &room = Game().room;
 	if (_roomId != room.id) {
@@ -929,6 +962,13 @@ void ChessWidget::relayout() {
 		addActiveButtons(row);
 	} else if (room.over()) {
 		addResultButtons();
+		if (plies()) {
+			buttons().add({
+				.rect = row,
+				.text = Tr("Сделать эдит из партии", "Make a video edit"),
+				.click = [=] { makeEdit(); },
+			});
+		}
 	}
 }
 

@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "main/main_domain.h"
 
+#include "white/data/white_database.h"
+#include "white/features/spaces/spaces.h"
 #include "white/white_settings.h"
 
 #include "core/application.h"
@@ -106,12 +108,23 @@ bool Domain::tryPasscode(
 	_passcodeDeriving = true;
 	const auto cold = !started();
 	Storage::DeriveOnWorker(
-		_local->prepareOpen(passcode),
+		((cold || Core::App().passcodeLocked())
+			? _local->prepareUnlock(passcode)
+			: _local->prepareOpen(passcode)),
 		crl::guard(this, [=](Storage::PasscodeDerivation &&derived) {
-			_passcodeDeriving = false;
 			if (Core::Quitting()) {
+				_passcodeDeriving = false;
+				return;
+			} else if (derived.openedOther()) {
+				WhiteFeatures::Spaces::SwitchTo(
+					std::move(derived),
+					crl::guard(this, [=] {
+						_passcodeDeriving = false;
+						done(false);
+					}));
 				return;
 			}
+			_passcodeDeriving = false;
 			const auto correct = (cold == started())
 				? false
 				: cold
@@ -169,6 +182,10 @@ void Domain::resetWithForgottenPasscode() {
 		_walletKeyring->clear();
 	}
 	if (_accounts.empty()) {
+		// Nobody knows which passcode was forgotten, so everything goes.
+		if (!WhiteFeatures::Spaces::InSpace()) {
+			WhiteFeatures::Spaces::RemoveAllFromRoot();
+		}
 		_local->startFromScratch();
 		activateAfterStarting();
 	} else {
@@ -187,6 +204,9 @@ bool Domain::finishPasscodeClearAfterReset() {
 
 void Domain::activateAfterStarting() {
 	Expects(started());
+
+	WhiteDatabase::unlock(_local->deriveKey("whitegram.messages.v1"));
+	WhiteFeatures::Spaces::RemoveLeftovers();
 
 	auto toActivate = _accounts.front().account.get();
 	for (const auto &[index, account] : _accounts) {
@@ -457,6 +477,12 @@ void Domain::closeAccountWindows(not_null<Main::Account*> account) {
 
 bool Domain::removePasscodeIfEmpty() {
 	if (_accounts.size() != 1 || _active.current()->sessionExists()) {
+		return false;
+	}
+	if (WhiteFeatures::Spaces::LockRequired()) {
+		if (Core::App().passcodeLocked()) {
+			Core::App().unlockPasscode();
+		}
 		return false;
 	}
 	Local::reset();

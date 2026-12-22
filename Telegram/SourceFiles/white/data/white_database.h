@@ -21,6 +21,9 @@ namespace WhiteDatabase {
 
 void initialize();
 
+// Called when the profile is opened, before that nothing can be read.
+void unlock(const QByteArray &key);
+
 void addEditedMessage(const EditedMessage &message);
 std::vector<EditedMessage> getEditedMessages(ID userId, ID dialogId, ID messageId, ID minId, ID maxId, int totalLimit);
 bool hasRevisions(ID userId, ID dialogId, ID messageId);

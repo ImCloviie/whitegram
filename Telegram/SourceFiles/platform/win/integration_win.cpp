@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "platform/win/integration_win.h"
 
+#include "white/features/spaces/spaces.h"
+
 #include "base/platform/win/base_windows_winrt.h"
 #include "core/application.h"
 #include "core/core_settings.h"
@@ -98,7 +100,7 @@ void AddJumpListItem(IObjectCollection* collection, const QString& title, const 
 	}
 
 	const auto exe = QDir::toNativeSeparators(cExeDir() + cExeName());
-	const auto dir = QDir::toNativeSeparators(QDir(cWorkingDir()).absolutePath());
+	const auto dir = QDir::toNativeSeparators(QDir(WhiteFeatures::Spaces::RootDir()).absolutePath());
 	shellLink->SetArguments(args.toStdWString().c_str());
 	shellLink->SetPath(exe.toStdWString().c_str());
 	shellLink->SetWorkingDirectory(dir.toStdWString().c_str());

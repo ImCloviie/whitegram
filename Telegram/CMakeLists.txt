@@ -348,10 +348,23 @@ set(ayugram_files
         white/features/chat_wrapped/chat_wrapped_style.h
         white/features/glass_effect/glass_effect.cpp
         white/features/glass_effect/glass_effect.h
+        white/features/mini_games/chess_edit_box.cpp
+        white/features/mini_games/chess_edit_box.h
+        white/features/mini_games/chess_edit_painter.cpp
+        white/features/mini_games/chess_edit_painter.h
+        white/features/mini_games/chess_edit_plan.cpp
+        white/features/mini_games/chess_edit_plan.h
+        white/features/mini_games/chess_edit_sky.cpp
+        white/features/mini_games/chess_edit_sky.h
+        white/features/mini_games/chess_edit_sound.cpp
+        white/features/mini_games/chess_edit_sound.h
+        white/features/mini_games/chess_edit_tools.h
         white/features/mini_games/chess_engine.cpp
         white/features/mini_games/chess_engine.h
         white/features/mini_games/chess_notation.cpp
         white/features/mini_games/chess_notation.h
+        white/features/mini_games/chess_pieces.cpp
+        white/features/mini_games/chess_pieces.h
         white/features/mini_games/chess_rules.cpp
         white/features/mini_games/chess_rules.h
         white/features/mini_games/mines_rules.cpp
@@ -451,6 +464,10 @@ set(ayugram_files
         white/features/self_destruct/self_destruct.h
         white/features/self_destruct/self_destruct_box.cpp
         white/features/self_destruct/self_destruct_box.h
+        white/features/spaces/spaces.cpp
+        white/features/spaces/spaces.h
+        white/features/spaces/spaces_box.cpp
+        white/features/spaces/spaces_box.h
         white/features/music/karaoke_preset.cpp
         white/features/music/karaoke_preset.h
         white/features/music/karaoke_style.cpp

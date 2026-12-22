@@ -7,7 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/dialogs_inner_widget.h"
 
-#include "ayu/features/glass_effect/glass_effect.h"
+#include "white/features/glass_effect/glass_effect.h"
+#include "white/features/privacy_blur/privacy_blur.h"
 
 #include "dialogs/dialogs_three_state_icon.h"
 #include "dialogs/ui/chat_search_empty.h"
@@ -28,62 +29,95 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history.h"
 #include "history/history_item.h"
 #include "history/history_item_helpers.h"
+#include "api/api_chat_filters.h"
+#include "apiwrap.h"
+#include "base/platform/base_platform_info.h"
+#include "base/qt/qt_common_adapters.h"
+#include "base/call_delayed.h"
+#include "base/options.h"
+#include "base/unixtime.h"
+#include "boxes/filters/edit_filter_box.h"
+#include "boxes/peers/edit_forum_topic_box.h"
+#include "boxes/contacts_box.h"
+#include "boxes/delete_messages_box.h"
+#include "boxes/peer_list_box.h"
 #include "core/application.h"
 #include "core/click_handler_types.h"
 #include "core/file_utilities.h"
 #include "core/shortcuts.h"
 #include "core/ui_integration.h"
-#include "ui/widgets/buttons.h"
-#include "ui/widgets/popup_menu.h"
-#include "ui/widgets/scroll_area.h"
-#include "ui/text/text_utilities.h"
-#include "ui/text/text_options.h"
-#include "ui/dynamic_thumbnails.h"
-#include "ui/vertical_list.h"
-#include "ui/painter.h"
-#include "ui/rect.h"
-#include "ui/screen_reader_mode.h"
-#include "ui/ui_utility.h"
 #include "data/components/sponsored_messages.h"
+#include "data/stickers/data_custom_emoji.h"
+#include "data/stickers/data_stickers.h"
+#include "data/data_changes.h"
+#include "data/data_channel.h"
+#include "data/data_chat.h"
+#include "data/data_chat_filters.h"
+#include "data/data_community.h"
 #include "data/data_document.h"
 #include "data/data_drafts.h"
 #include "data/data_folder.h"
 #include "data/data_forum.h"
 #include "data/data_forum_icons.h"
-#include "data/data_session.h"
-#include "data/data_channel.h"
-#include "data/data_community.h"
 #include "data/data_forum_topic.h"
-#include "data/data_chat.h"
-#include "data/data_user.h"
-#include "data/data_peer_values.h"
 #include "data/data_histories.h"
-#include "data/data_chat_filters.h"
-#include "data/data_changes.h"
 #include "data/data_media_types.h"
 #include "data/data_message_reactions.h"
+#include "data/data_peer_values.h"
 #include "data/data_saved_messages.h"
 #include "data/data_saved_sublist.h"
-#include "data/data_stories.h"
-#include "data/stickers/data_custom_emoji.h"
-#include "data/stickers/data_stickers.h"
 #include "data/data_send_action.h"
-#include "base/call_delayed.h"
-#include "base/platform/base_platform_info.h"
-#include "base/unixtime.h"
-#include "base/options.h"
+#include "data/data_session.h"
+#include "data/data_stories.h"
+#include "data/data_user.h"
+#include "dialogs/ui/chat_search_empty.h"
+#include "dialogs/ui/chat_search_in.h"
+#include "dialogs/ui/dialogs_layout.h"
+#include "dialogs/ui/dialogs_message_view.h"
+#include "dialogs/ui/dialogs_video_userpic.h"
+#include "dialogs/dialogs_community_requestable_list.h"
+#include "dialogs/dialogs_indexed_list.h"
+#include "dialogs/dialogs_quick_action.h"
+#include "dialogs/dialogs_row.h"
+#include "dialogs/dialogs_search_from_controllers.h"
+#include "dialogs/dialogs_search_tags.h"
+#include "dialogs/dialogs_three_state_icon.h"
+#include "dialogs/dialogs_widget.h"
+#include "history/view/media/history_view_save_document_action.h"
+#include "history/view/history_view_context_menu.h"
+#include "history/view/history_view_subsection_tabs.h"
+#include "history/history.h"
+#include "history/history_item.h"
+#include "history/history_item_helpers.h"
 #include "lang/lang_keys.h"
 #include "lottie/lottie_icon.h"
-#include "settings/settings_common.h"
-#include "storage/storage_account.h"
-#include "apiwrap.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
 #include "menu/menu_mark_as_read.h"
 #include "menu/menu_sponsored.h"
+#include "settings/settings_common.h"
+#include "storage/storage_account.h"
+#include "ui/chat/chats_filter_tag.h"
+#include "ui/controls/delete_message_context_action.h"
+#include "ui/effects/loading_element.h"
+#include "ui/effects/ripple_animation.h"
+#include "ui/effects/thanos_effect_session.h"
+#include "ui/text/text_options.h"
+#include "ui/text/text_utilities.h"
+#include "ui/widgets/menu/menu_add_action_callback_factory.h"
+#include "ui/widgets/buttons.h"
+#include "ui/widgets/multi_select.h"
+#include "ui/widgets/popup_menu.h"
+#include "ui/widgets/scroll_area.h"
+#include "ui/dynamic_thumbnails.h"
+#include "ui/painter.h"
+#include "ui/rect.h"
+#include "ui/screen_reader_mode.h"
+#include "ui/ui_utility.h"
+#include "ui/unread_badge.h"
+#include "ui/vertical_list.h"
 #include "window/notifications_manager.h"
 #include "window/window_controller.h"
-#include "window/window_session_controller.h"
 #include "window/window_peer_menu.h"
 #include "ui/chat/chats_filter_tag.h"
 #include "ui/effects/ripple_animation.h"
@@ -102,27 +136,30 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_chat_filters.h"
 #include "base/qt/qt_common_adapters.h"
 #include "styles/style_dialogs.h"
+#include "window/window_session_controller.h"
+
 #include "styles/style_boxes.h"
 #include "styles/style_chat.h" // popupMenuExpandedSeparator
 #include "styles/style_chat_helpers.h"
-#include "styles/style_widgets.h"
 #include "styles/style_color_indices.h"
+#include "styles/style_dialogs.h"
 #include "styles/style_layers.h"
-#include "styles/style_window.h"
 #include "styles/style_media_player.h"
 #include "styles/style_menu_icons.h"
+#include "styles/style_widgets.h"
+#include "styles/style_window.h"
 
 #include <QtWidgets/QApplication>
 #include <QtCore/QMimeData>
 #include <unordered_map>
 
 // AyuGram includes
-#include "ayu/ayu_settings.h"
-#include "ayu/features/custom_archives/custom_archives.h"
-#include "ayu/ui/ayu_userpic.h"
-#include "ayu/ui/context_menu/context_menu.h"
-#include "ayu/utils/telegram_helpers.h"
-#include "styles/style_ayu_icons.h"
+#include "white/white_settings.h"
+#include "white/features/custom_archives/custom_archives.h"
+#include "white/ui/white_userpic.h"
+#include "white/ui/context_menu/context_menu.h"
+#include "white/utils/telegram_helpers.h"
+#include "styles/style_white_icons.h"
 
 
 namespace Dialogs {
@@ -343,7 +380,10 @@ InnerWidget::InnerWidget(
 	// pixels underneath translucent rows instead of reusing their old contents.
 	setAttribute(
 		Qt::WA_OpaquePaintEvent,
-		!AyuFeatures::GlassEffect::CreateTranslucent());
+		!WhiteFeatures::GlassEffect::CreateTranslucent());
+	WhiteFeatures::PrivacyBlur::Watch(
+		this,
+		WhiteFeatures::PrivacyBlur::Part::ChatList);
 	setAccessibleName(tr::lng_recent_chats(tr::now));
 
 	_communityViewable.setRepaint([=] { update(); });
@@ -381,15 +421,15 @@ InnerWidget::InnerWidget(
 		refreshEmpty();
 	}, lifetime());
 
-	AyuSettings::getInstance().enableCustomArchivesChanges(
+	WhiteSettings::getInstance().enableCustomArchivesChanges(
 	) | rpl::on_next([=](bool enabled) {
 		if (enabled) {
-			AyuFeatures::CustomArchives::RestorePeersFromTelegramArchive(
+			WhiteFeatures::CustomArchives::RestorePeersFromTelegramArchive(
 				&session());
 		}
-		AyuFeatures::CustomArchives::RefreshAllFolderPeers(&session());
+		WhiteFeatures::CustomArchives::RefreshAllFolderPeers(&session());
 		if (enabled) {
-			AyuFeatures::CustomArchives::SyncAllFolderChatsLists(&session());
+			WhiteFeatures::CustomArchives::SyncAllFolderChatsLists(&session());
 		}
 		if (_state == WidgetState::Default
 			&& !_openedFolder
@@ -398,10 +438,10 @@ InnerWidget::InnerWidget(
 		}
 	}, lifetime());
 
-	AyuSettings::getInstance().customArchivesChanges(
+	WhiteSettings::getInstance().customArchivesChanges(
 	) | rpl::on_next([=] {
-		AyuFeatures::CustomArchives::RefreshAllFolderPeers(&session());
-		AyuFeatures::CustomArchives::SyncAllFolderChatsLists(&session());
+		WhiteFeatures::CustomArchives::RefreshAllFolderPeers(&session());
+		WhiteFeatures::CustomArchives::SyncAllFolderChatsLists(&session());
 		if (_openedCustomArchiveId) {
 			refreshShownList();
 			refresh();
@@ -410,14 +450,14 @@ InnerWidget::InnerWidget(
 		}
 	}, lifetime());
 
-	if (AyuSettings::getInstance().enableCustomArchives()) {
+	if (WhiteSettings::getInstance().enableCustomArchives()) {
 		crl::on_main(this, [=] {
-			if (!AyuSettings::getInstance().enableCustomArchives()) {
+			if (!WhiteSettings::getInstance().enableCustomArchives()) {
 				return;
 			}
-			AyuFeatures::CustomArchives::RestorePeersFromTelegramArchive(
+			WhiteFeatures::CustomArchives::RestorePeersFromTelegramArchive(
 				&session());
-			AyuFeatures::CustomArchives::SyncAllFolderChatsLists(&session());
+			WhiteFeatures::CustomArchives::SyncAllFolderChatsLists(&session());
 		});
 	}
 
@@ -781,7 +821,7 @@ void InnerWidget::refreshWithCollapsedRows(bool toTop) {
 	}
 
 	if (!_filterId && !_openedFolder && !_openedCustomArchiveId) {
-		const auto &settings = AyuSettings::getInstance();
+		const auto &settings = WhiteSettings::getInstance();
 		if (settings.enableCustomArchives()) {
 			auto folders = settings.customArchives();
 			std::sort(folders.begin(), folders.end(), [](
@@ -871,7 +911,7 @@ int InnerWidget::collapsedRowHeight(
 		not_null<const CollapsedRow*> row) const {
 	return row->customFolderId
 		? ([&] {
-			const auto archive = AyuSettings::getInstance().findCustomArchive(
+			const auto archive = WhiteSettings::getInstance().findCustomArchive(
 				row->customFolderId);
 			return (archive && archive->collapsed)
 				? st::dialogsImportantBarHeight
@@ -1089,7 +1129,7 @@ void InnerWidget::changeOpenedCustomArchive(int archiveId) {
 	_openedCustomArchiveId = archiveId;
 	if (archiveId > 0) {
 		_openedFolder = nullptr;
-		AyuFeatures::CustomArchives::SyncFolderChatsList(
+		WhiteFeatures::CustomArchives::SyncFolderChatsList(
 			&session(),
 			archiveId);
 	}
@@ -1794,7 +1834,7 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 			p.fillRect(0, 0, fullWidth, st::searchedBarHeight, st::searchedBarBg);
 			p.setFont(st::searchedBarFont);
 			p.setPen(st::searchedBarFg);
-			p.drawTextLeft(st::searchedBarPosition.x(), st::searchedBarPosition.y(), width(), tr::ayu_SearchByIDResults(tr::now));
+			p.drawTextLeft(st::searchedBarPosition.x(), st::searchedBarPosition.y(), width(), tr::white_SearchByIDResults(tr::now));
 			p.translate(0, st::searchedBarHeight);
 
 			auto skip = idSearchOffset();
@@ -2093,7 +2133,7 @@ void InnerWidget::fillRightButton(
 	button.activeBg = generateBg(st.button.textFg);
 }
 
-[[nodiscard]] RightButton *InnerWidget::maybeCacheRightButton(Row *row) {
+RightButton *InnerWidget::maybeCacheRightButton(Row *row) {
 	if (const auto user = MaybeBotWithApp(row)) {
 		const auto it = _rightButtons.find(user->id);
 		if (it == _rightButtons.end()) {
@@ -2172,9 +2212,9 @@ void InnerWidget::paintCollapsedRow(
 	if (row->customFolderId) {
 		const auto &st = st::defaultDialogRow;
 		const auto rowHeight = st.height;
-		const auto archive = AyuSettings::getInstance().findCustomArchive(
+		const auto archive = WhiteSettings::getInstance().findCustomArchive(
 			row->customFolderId);
-		const auto unread = AyuFeatures::CustomArchives::UnreadCountForFolder(
+		const auto unread = WhiteFeatures::CustomArchives::UnreadCountForFolder(
 			&session(),
 			row->customFolderId);
 		if (archive && archive->collapsed) {
@@ -2187,16 +2227,16 @@ void InnerWidget::paintCollapsedRow(
 			});
 			return;
 		}
-		const auto subtitle = AyuFeatures::CustomArchives::FolderSubtitle(
+		const auto subtitle = WhiteFeatures::CustomArchives::FolderSubtitle(
 			&session(),
 			row->customFolderId);
 		const auto locked = archive
 			&& archive->isLocked()
-			&& !AyuFeatures::CustomArchives::IsArchiveUnlocked(
+			&& !WhiteFeatures::CustomArchives::IsArchiveUnlocked(
 				row->customFolderId);
 		const auto emoji = locked
 			? u"🔐"_q
-			: AyuFeatures::CustomArchives::FolderIconEmoji(
+			: WhiteFeatures::CustomArchives::FolderIconEmoji(
 				archive ? archive->icon : QString());
 
 		p.fillRect(
@@ -2211,7 +2251,7 @@ void InnerWidget::paintCollapsedRow(
 			PainterHighQualityEnabler hq(p);
 			p.setPen(Qt::NoPen);
 			p.setBrush(st::historyPeerArchiveUserpicBg);
-			AyuUserpic::PaintShape(p, photoLeft, photoTop, photo);
+			WhiteUserpic::PaintShape(p, photoLeft, photoTop, photo);
 		}
 		p.setPen(st::historyPeerUserpicFg);
 		p.setFont(st::semiboldFont);
@@ -2918,6 +2958,9 @@ void InnerWidget::processGlobalForceClick(QPoint globalPosition) {
 }
 
 void InnerWidget::mousePressEvent(QMouseEvent *e) {
+	if (activeMiddleQuickAction()) {
+		clearPressed();
+	}
 	selectByMouse(e->globalPos());
 
 	_pressButton = e->button();
@@ -3066,6 +3109,7 @@ void InnerWidget::mousePressEvent(QMouseEvent *e) {
 	}
 	ClickHandler::pressed();
 	if (anim::Disabled()
+		&& !activeMiddleQuickAction()
 		&& !_chatPreviewScheduled
 		&& (!_pressed || !_pressed->entry()->isPinnedDialog(_filterId))) {
 		mousePressReleased(e->globalPos(), e->button(), e->modifiers());
@@ -3125,10 +3169,9 @@ bool InnerWidget::addQuickActionRipple(
 		return false;
 	}
 	const auto key = history->peer->id.value;
-	const auto context = ensureQuickAction(key);
-	if (context->data) {
-		return false;
-	}
+	const auto context = ensureQuickAction(
+		key,
+		Ui::QuickActionTrigger::MiddleButton);
 
 	auto name = ResolveQuickDialogLottieIconName(type);
 	const auto rowHeight = row->height();
@@ -3138,7 +3181,17 @@ bool InnerWidget::addQuickActionRipple(
 	});
 	context->action = action;
 	context->label = type;
-	context->icon->jumpTo(context->icon->framesCount() - 1, [=] {
+	const auto frame = context->icon->framesCount() - 1;
+	if (anim::Disabled()) {
+		context->staticFeedback = true;
+		context->icon->jumpTo(frame, std::move(updateCallback));
+		updateQuickActionRow(key);
+		return true;
+	}
+	auto ready = [=] {
+		if (_activeQuickAction.get() != context) {
+			return;
+		}
 		const auto size = QSize(
 			st::dialogsQuickActionRippleSize,
 			rowHeight);
@@ -3168,7 +3221,10 @@ bool InnerWidget::addQuickActionRipple(
 		}
 		context->ripple->add(QPoint(size.width() / 2, size.height() / 2));
 		context->rippleFg->add(QPoint(size.width() / 2, size.height() / 2));
-	});
+	};
+	context->icon->jumpTo(
+		frame,
+		crl::guard(this, std::move(ready)));
 
 	return true;
 }
@@ -3181,7 +3237,7 @@ const std::vector<Key> &InnerWidget::pinnedChatsOrder() const {
 		? owner->pinnedChatsOrder(_openedForum)
 		: _openedCustomArchiveId
 		? owner->pinnedChatsOrder(
-			AyuFeatures::CustomArchives::FilterIdForFolder(
+			WhiteFeatures::CustomArchives::FilterIdForFolder(
 				_openedCustomArchiveId))
 		: _filterId
 		? owner->pinnedChatsOrder(_filterId)
@@ -3228,7 +3284,7 @@ void InnerWidget::startReorderPinned(QPoint localPosition) {
 
 int InnerWidget::countPinnedIndex(Row *ofRow) {
 	const auto filterId = _openedCustomArchiveId
-		? AyuFeatures::CustomArchives::FilterIdForFolder(
+		? WhiteFeatures::CustomArchives::FilterIdForFolder(
 			_openedCustomArchiveId)
 		: _filterId;
 	if (!ofRow || !ofRow->entry()->isPinnedDialog(filterId)) {
@@ -3272,13 +3328,13 @@ void InnerWidget::savePinnedOrder() {
 				pinned.push_back(history->peer->id.value);
 			}
 		}
-		auto &settings = AyuSettings::getInstance();
+		auto &settings = WhiteSettings::getInstance();
 		if (const auto current = settings.findCustomArchive(
 				_openedCustomArchiveId)) {
 			auto updated = *current;
 			updated.pinnedPeerIds = std::move(pinned);
 			settings.updateCustomArchive(updated);
-			AyuFeatures::CustomArchives::SyncFolderChatsList(
+			WhiteFeatures::CustomArchives::SyncFolderChatsList(
 				&session(),
 				_openedCustomArchiveId);
 		}
@@ -3516,6 +3572,17 @@ void InnerWidget::mousePressReleased(
 	const auto pressedTopicJump = _pressedTopicJump;
 	const auto pressedRightButton = _pressedRightButton;
 	auto pressed = _pressed;
+	const auto quick = activeMiddleQuickAction();
+	const auto quickHistory = (quick
+		&& pressButton == Qt::MiddleButton
+		&& button == Qt::MiddleButton
+		&& pressed
+		&& pressed == _selected)
+		? pressed->history()
+		: nullptr;
+	const auto quickAction = quickHistory
+		? quick->action
+		: Ui::QuickDialogAction::Disabled;
 	clearPressed();
 	auto hashtagPressed = _hashtagPressed;
 	setHashtagPressed(-1);
@@ -3543,28 +3610,12 @@ void InnerWidget::mousePressReleased(
 	if (_pressedRightButtonData && _pressedRightButtonData->ripple) {
 		_pressedRightButtonData->ripple->lastStop();
 	}
-	if ((pressButton == Qt::MiddleButton)
-		&& _activeQuickAction
-		&& pressed
-		&& !_activeQuickAction->data) {
-		if (const auto history = pressed->history()) {
-			const auto raw = _activeQuickAction.get();
-			if (raw->ripple) {
-				raw->ripple->lastStop();
-			}
-			if (raw->rippleFg) {
-				raw->rippleFg->lastStop();
-			}
-
-			if (pressed == _selected) {
-				PerformQuickDialogAction(
-					_controller,
-					history->peer,
-					raw->action,
-					_filterId);
-			}
-			deactivateQuickAction();
-		}
+	if (quickHistory) {
+		PerformQuickDialogAction(
+			_controller,
+			quickHistory->peer,
+			quickAction,
+			_filterId);
 	}
 	updateSelectedRow();
 	if (!wasDragging && button == Qt::LeftButton) {
@@ -3667,6 +3718,9 @@ void InnerWidget::setPressed(
 }
 
 void InnerWidget::clearPressed() {
+	if (activeMiddleQuickAction()) {
+		deactivateQuickAction();
+	}
 	setPressed(nullptr, false, false);
 }
 
@@ -4163,7 +4217,7 @@ Row *InnerWidget::shownRowByKey(Key key) {
 		}
 	} else if (_openedCustomArchiveId) {
 		const auto history = entry->asHistory();
-		const auto filterId = AyuFeatures::CustomArchives::FilterIdForFolder(
+		const auto filterId = WhiteFeatures::CustomArchives::FilterIdForFolder(
 			_openedCustomArchiveId);
 		if (!history || !history->inChatList(filterId)) {
 			return nullptr;
@@ -4392,7 +4446,7 @@ void InnerWidget::refreshShownList() {
 		: _openedCommunity
 		? _openedCommunity->chatsList()->indexed()
 		: _openedCustomArchiveId
-		? AyuFeatures::CustomArchives::FolderChatsList(
+		? WhiteFeatures::CustomArchives::FolderChatsList(
 			&session(),
 			_openedCustomArchiveId)->indexed()
 		: _filterId
@@ -4602,7 +4656,7 @@ void InnerWidget::contextMenuEvent(QContextMenuEvent *e) {
 			_menu = base::make_unique_q<Ui::PopupMenu>(
 				this,
 				st::popupMenuExpandedSeparator);
-			AyuUi::FillCustomFolderContextMenu(
+			WhiteUi::FillCustomFolderContextMenu(
 				_menu.get(),
 				_controller,
 				customId);
@@ -4660,7 +4714,10 @@ void InnerWidget::contextMenuEvent(QContextMenuEvent *e) {
 
 	_menuRow = row;
 	if (_pressButton != Qt::LeftButton) {
-		mousePressReleased(e->globalPos(), _pressButton, e->modifiers());
+		const auto button = (_pressButton == Qt::MiddleButton)
+			? Qt::NoButton
+			: _pressButton;
+		mousePressReleased(e->globalPos(), button, e->modifiers());
 	}
 
 	_menu = base::make_unique_q<Ui::PopupMenu>(
@@ -5635,9 +5692,9 @@ void InnerWidget::refresh(bool toTop) {
 		}
 	} else if (_state == WidgetState::Filtered) {
 		if (_searchEmpty && !_searchEmpty->isHidden()) {
-			h = searchedOffset() + st::recentPeersEmptyHeightMin;
 			_searchEmpty->setMinimalHeight(st::recentPeersEmptyHeightMin);
-			_searchEmpty->move(0, h - st::recentPeersEmptyHeightMin);
+			_searchEmpty->move(0, searchedOffset());
+			h = searchedOffset() + _searchEmpty->height();
 		} else if (_loadingAnimation) {
 			h = searchedOffset() + _loadingAnimation->height();
 		} else {
@@ -5852,6 +5909,14 @@ void InnerWidget::resizeEmpty() {
 	if (_searchEmpty) {
 		_searchEmpty->resizeToWidth(width());
 		_searchEmpty->move(0, searchedOffset());
+		if (_geometryInited
+			&& _state == WidgetState::Filtered
+			&& !_searchEmpty->isHidden()) {
+			const auto full = searchedOffset() + _searchEmpty->height();
+			if (height() != full) {
+				resize(width(), full);
+			}
+		}
 	}
 	if (_loadingAnimation) {
 		_loadingAnimation->resizeToWidth(width());
@@ -6392,11 +6457,11 @@ bool InnerWidget::chooseCollapsedRow(Qt::KeyboardModifiers modifiers) {
 	const auto &row = _collapsedRows[_collapsedSelected];
 	if (row->customFolderId) {
 		if (modifiers & Qt::ControlModifier) {
-			AyuFeatures::CustomArchives::OpenCustomFolderInNewWindow(
+			WhiteFeatures::CustomArchives::OpenCustomFolderInNewWindow(
 				_controller,
 				row->customFolderId);
 		} else {
-			AyuFeatures::CustomArchives::OpenArchive(
+			WhiteFeatures::CustomArchives::OpenArchive(
 				_controller,
 				row->customFolderId);
 		}
@@ -6484,7 +6549,7 @@ QImage *InnerWidget::cacheChatsFilterTag(
 	auto colorIndex = -1;
 	if (filter.id()) {
 		roundedText = filter.title().text;
-		roundedText.text = roundedText.text.toUpper();
+		roundedText.text = Ui::Text::Upper(roundedText.text);
 		if (filter.colorIndex()) {
 			colorIndex = *(filter.colorIndex());
 		}
@@ -6916,7 +6981,7 @@ void InnerWidget::repaintDialogRowCornerStatus(not_null<History*> history) {
 		? st::dialogsOnlineBadgeSize
 		: st::dialogsCallBadgeSize;
 	const auto stroke = st::dialogsOnlineBadgeStroke;
-	const auto updateRect = AyuUserpic::OnlineBadgeRect(
+	const auto updateRect = WhiteUserpic::OnlineBadgeRect(
 		_st->photoSize,
 		size,
 		stroke
@@ -7220,10 +7285,17 @@ void InnerWidget::setSwipeContextData(
 		return;
 	}
 	if (!data) {
-		_activeQuickAction = nullptr;
+		if (const auto active = _activeQuickAction.get()) {
+			if ((active->trigger == Ui::QuickActionTrigger::Swipe)
+				&& (active->data.msgBareId == key)) {
+				_activeQuickAction = nullptr;
+			}
+		}
 		return;
 	}
-	const auto context = ensureQuickAction(key);
+	const auto context = ensureQuickAction(
+		key,
+		Ui::QuickActionTrigger::Swipe);
 	if (!context->icon) {
 		prepareQuickAction(key, Core::App().settings().quickDialogAction());
 	}
@@ -7253,11 +7325,14 @@ void InnerWidget::setSwipeContextData(
 	}
 }
 
-not_null<Ui::QuickActionContext*> InnerWidget::ensureQuickAction(int64 key) {
+not_null<Ui::QuickActionContext*> InnerWidget::ensureQuickAction(
+		int64 key,
+		Ui::QuickActionTrigger trigger) {
 	Expects(key != 0);
 
 	if (_activeQuickAction) {
-		if (_activeQuickAction->data.msgBareId == key) {
+		if (_activeQuickAction->data.msgBareId == key
+			&& _activeQuickAction->trigger == trigger) {
 			return _activeQuickAction.get();
 		} else {
 			deactivateQuickAction();
@@ -7265,6 +7340,7 @@ not_null<Ui::QuickActionContext*> InnerWidget::ensureQuickAction(int64 key) {
 	}
 	_activeQuickAction = std::make_unique<Ui::QuickActionContext>();
 	_activeQuickAction->data.msgBareId = key;
+	_activeQuickAction->trigger = trigger;
 	return _activeQuickAction.get();
 }
 
@@ -7299,7 +7375,9 @@ bool InnerWidget::prepareQuickAction(
 	if (type == Dialogs::Ui::QuickDialogActionLabel::Disabled) {
 		return false;
 	}
-	const auto context = ensureQuickAction(key);
+	const auto context = ensureQuickAction(
+		key,
+		Ui::QuickActionTrigger::Swipe);
 	context->icon = Lottie::MakeIcon({
 		.name = ResolveQuickDialogLottieIconName(type),
 		.sizeOverride = Size(st::dialogsQuickActionSize),
@@ -7313,11 +7391,29 @@ void InnerWidget::clearQuickActions() {
 	_inactiveQuickActions.clear();
 }
 
+Ui::QuickActionContext *InnerWidget::activeMiddleQuickAction() const {
+	const auto active = _activeQuickAction.get();
+	return (active
+		&& active->trigger == Ui::QuickActionTrigger::MiddleButton)
+		? active
+		: nullptr;
+}
+
 void InnerWidget::deactivateQuickAction() {
 	if (_activeQuickAction) {
-		_activeQuickAction->finishedAt = crl::now();
-		_inactiveQuickActions.push_back(
-			QuickActionPtr{ _activeQuickAction.release() });
+		auto context = std::move(_activeQuickAction);
+		const auto key = context->data.msgBareId;
+		if (context->ripple) {
+			context->ripple->lastStop();
+		}
+		if (context->rippleFg) {
+			context->rippleFg->lastStop();
+		}
+		if (!context->staticFeedback) {
+			context->finishedAt = crl::now();
+			_inactiveQuickActions.push_back(std::move(context));
+		}
+		updateQuickActionRow(key);
 	}
 }
 

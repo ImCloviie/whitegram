@@ -7,47 +7,49 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/media/history_view_document.h"
 
+#include "api/api_transcribes.h"
+#include "apiwrap.h"
 #include "base/random.h"
-#include "lang/lang_keys.h"
-#include "lottie/lottie_icon.h"
-#include "storage/localstorage.h"
-#include "main/main_session.h"
-#include "media/player/media_player_float.h" // Media::Player::RoundPainter.
-#include "media/audio/media_audio.h"
-#include "media/player/media_player_instance.h"
-#include "history/history_item_components.h"
-#include "history/history_item.h"
-#include "history/history.h"
 #include "core/click_handler_types.h" // kDocumentFilenameTooltipProperty.
-#include "history/view/history_view_element.h"
-#include "history/view/history_view_message.h"
-#include "history/view/history_view_cursor_state.h"
-#include "history/view/history_view_transcribe_button.h"
-#include "history/view/media/history_view_media_common.h"
-#include "ui/text/format_values.h"
-#include "ui/text/format_song_document_name.h"
-#include "ui/text/text_lottie_custom_emoji.h"
-#include "ui/text/text_utilities.h"
-#include "ui/chat/chat_style.h"
-#include "ui/effects/voice_once_particles.h"
-#include "ui/paint/blobs.h"
-#include "ui/painter.h"
-#include "ui/power_saving.h"
-#include "ui/rect.h"
-#include "data/data_session.h"
 #include "data/data_document.h"
 #include "data/data_document_media.h"
 #include "data/data_document_resolver.h"
 #include "data/data_file_click_handler.h"
-#include "api/api_transcribes.h"
-#include "apiwrap.h"
+#include "data/data_session.h"
+#include "history/view/media/history_view_media_common.h"
+#include "history/view/history_view_cursor_state.h"
+#include "history/view/history_view_element.h"
+#include "history/view/history_view_message.h"
+#include "history/view/history_view_transcribe_button.h"
+#include "history/history.h"
+#include "history/history_item.h"
+#include "history/history_item_components.h"
+#include "lang/lang_keys.h"
+#include "lottie/lottie_icon.h"
+#include "main/main_session.h"
+#include "media/audio/media_audio.h"
+#include "media/player/media_player_float.h" // Media::Player::RoundPainter.
+#include "media/player/media_player_instance.h"
+#include "storage/localstorage.h"
+#include "ui/chat/chat_style.h"
+#include "ui/effects/voice_once_particles.h"
+#include "ui/paint/blobs.h"
+#include "ui/text/format_song_document_name.h"
+#include "ui/text/format_values.h"
+#include "ui/text/text_lottie_custom_emoji.h"
+#include "ui/text/text_utilities.h"
+#include "ui/painter.h"
+#include "ui/power_saving.h"
+#include "ui/rect.h"
+
 #include "styles/style_chat.h"
 #include "styles/style_chat_style.h"
 #include "styles/style_dialogs.h"
 
 // AyuGram includes
-#include "ayu/ayu_settings.h"
-#include "ayu/features/message_shot/message_shot.h"
+#include "white/white_settings.h"
+#include "white/features/message_shot/message_shot.h"
+#include "white/features/voice_transcribe/voice_transcribe.h"
 
 
 namespace HistoryView {
@@ -403,7 +405,7 @@ Document::Document(
 		} else if (!_parent->data()->out()) {
 			const auto &data = &_parent->data()->history()->owner();
 			setDocumentLinks(_data, realParent, [=] {
-				const auto &settings = AyuSettings::getInstance();
+				const auto &settings = WhiteSettings::getInstance();
 				if (!settings.saveDeletedMessages()) {
 					_openl = nullptr;
 				}
@@ -507,14 +509,17 @@ QSize Document::countOptimalSize() {
 		const auto session = &history->session();
 		const auto transcribes = &session->api().transcribes();
 		const auto media = _parent->data()->media();
+		const auto local = WhiteFeatures::VoiceTranscribe::Local();
 		if ((media && media->ttlSeconds())
 			|| IsHostedInstantViewMedia(_parent)
 			|| _realParent->isScheduled()
 			|| _realParent->isAdminLogEntry()
 			|| (!session->premium()
+				&& !local
 				&& !transcribes->freeFor(_realParent)
 				&& !transcribes->trialsSupport())
 			|| (!session->premium()
+				&& !local
 				&& _data->duration() > transcribes->trialsMaxLengthMs())) {
 			voice->transcribe = nullptr;
 			voice->transcribeText = {};
@@ -524,6 +529,8 @@ QSize Document::countOptimalSize() {
 				voice->transcribe = std::make_unique<TranscribeButton>(
 					_realParent,
 					false);
+				WhiteFeatures::VoiceTranscribe::ButtonShown(
+					_realParent);
 			}
 			const auto &entry = transcribes->entry(_realParent);
 			const auto update = [=] { repaint(); };
@@ -538,6 +545,9 @@ QSize Document::countOptimalSize() {
 					.colorizeUsingAlpha = true,
 				}
 				: Lottie::IconDescriptor();
+			const auto mark = entry.local
+				? WhiteFeatures::VoiceTranscribe::LocalMark()
+				: TextWithEntities();
 			auto text = (entry.requestId || !entry.shown)
 				? TextWithEntities()
 				: entry.toolong
@@ -547,7 +557,7 @@ QSize Document::countOptimalSize() {
 				: TextWithEntities{ entry.result }.append(
 					pending
 						? Ui::Text::LottieEmoji(descriptor)
-						: TextWithEntities());
+						: mark);
 			voice->transcribe->setOpened(
 				!text.empty(),
 				creating ? Fn<void()>() : update);
@@ -782,7 +792,7 @@ void Document::draw(
 			&& (radial
 				|| (!loaded && !_data->loading())
 				|| _data->waitingForAlbum())
-			&& !AyuFeatures::MessageShot::isTakingShot()) {
+			&& !WhiteFeatures::MessageShot::isTakingShot()) {
 			const auto backOpacity = (loaded && !_data->uploading()) ? radialOpacity : 1.;
 			p.setPen(Qt::NoPen);
 			p.setBrush(sti->msgDateImgBg);
@@ -1099,7 +1109,12 @@ void Document::draw(
 	auto captiontop = bottom;
 	if (voice && !voice->transcribeText.isEmpty()) {
 		p.setPen(stm->historyTextFg);
+		const auto opacity = p.opacity();
+		const auto fade = WhiteFeatures::VoiceTranscribe::TextOpacity(
+			_realParent);
+		p.setOpacity(opacity * fade);
 		voice->transcribeText.draw(p, st::msgPadding.left(), bottom, captionw, style::al_left, 0, -1, selection);
+		p.setOpacity(opacity);
 		captiontop += voice->transcribeText.countHeight(captionw) + st::mediaCaptionSkip;
 		selection = HistoryView::UnshiftItemSelection(selection, voice->transcribeText);
 	}
@@ -1239,7 +1254,7 @@ void Document::drawCornerDownload(
 	if (dataLoaded()
 		|| _data->loadedInMediaCache()
 		|| !downloadInCorner()
-		|| AyuFeatures::MessageShot::isTakingShot()) {
+		|| WhiteFeatures::MessageShot::isTakingShot()) {
 		return;
 	}
 	auto topMinus = isBubbleTop() ? 0 : st::msgFileTopMinus;
@@ -1624,10 +1639,10 @@ bool Document::uploading() const {
 	return _data->uploading();
 }
 
-[[nodiscard]] int Document::thumbedLinkMaxWidth() const {
+int Document::thumbedLinkMaxWidth() const {
 	if (Has<HistoryDocumentThumbed>()) {
 		const auto w = [](const QString &text) {
-			return st::semiboldFont->width(text.toUpper());
+			return st::semiboldFont->width(Ui::Text::Upper(text));
 		};
 		return std::max({
 			w(tr::lng_media_download(tr::now)),
@@ -1651,15 +1666,15 @@ void Document::setStatusSize(int64 newSize, TimeId realDuration) const {
 		realDuration);
 	if (auto thumbed = Get<HistoryDocumentThumbed>()) {
 		if (_statusSize == Ui::FileStatusSizeReady) {
-			thumbed->link = tr::lng_media_download(tr::now).toUpper();
+			thumbed->link = tr::lng_media_download(tr::now, tr::upper);
 		} else if (_statusSize == Ui::FileStatusSizeLoaded) {
-			thumbed->link = tr::lng_media_open_with(tr::now).toUpper();
+			thumbed->link = tr::lng_media_open_with(tr::now, tr::upper);
 		} else if (_statusSize == Ui::FileStatusSizeFailed) {
-			thumbed->link = tr::lng_media_download(tr::now).toUpper();
+			thumbed->link = tr::lng_media_download(tr::now, tr::upper);
 		} else if (_statusSize >= 0) {
-			thumbed->link = tr::lng_media_cancel(tr::now).toUpper();
+			thumbed->link = tr::lng_media_cancel(tr::now, tr::upper);
 		} else {
-			thumbed->link = tr::lng_media_open_with(tr::now).toUpper();
+			thumbed->link = tr::lng_media_open_with(tr::now, tr::upper);
 		}
 		thumbed->linkw = st::semiboldFont->width(thumbed->link);
 	}

@@ -7,7 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "info/info_top_bar.h"
 
-#include "ayu/features/glass_effect/glass_effect.h"
+#include "white/features/glass_effect/glass_effect.h"
 
 #include "dialogs/ui/dialogs_stories_list.h"
 #include "lang/lang_keys.h"
@@ -17,22 +17,29 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/storage_shared_media.h"
 #include "boxes/delete_messages_box.h"
 #include "boxes/peer_list_controllers.h"
+#include "data/data_channel.h"
+#include "data/data_session.h"
+#include "data/data_user.h"
+#include "dialogs/ui/dialogs_stories_list.h"
+#include "info/profile/info_profile_values.h"
+#include "info/info_controller.h"
+#include "info/info_wrap_widget.h"
+#include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "storage/storage_shared_media.h"
+#include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/labels.h"
-#include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/shadow.h"
 #include "ui/wrap/fade_wrap.h"
 #include "ui/wrap/padding_wrap.h"
 #include "ui/search_field_controller.h"
-#include "data/data_session.h"
-#include "data/data_channel.h"
-#include "data/data_user.h"
+
 #include "styles/style_dialogs.h"
 #include "styles/style_info.h"
 
 // AyuGram includes
-#include "ayu/ayu_settings.h"
+#include "white/white_settings.h"
 
 
 namespace Info {
@@ -52,7 +59,7 @@ TopBar::TopBar(
 	setAttribute(
 		Qt::WA_OpaquePaintEvent,
 		!_roundRect
-			&& (AyuFeatures::GlassEffect::BackgroundOpacity() >= 1.));
+			&& (WhiteFeatures::GlassEffect::BackgroundOpacity() >= 1.));
 	setSelectedItems(std::move(selectedItems));
 	updateControlsVisibility(anim::type::instant);
 }
@@ -537,7 +544,7 @@ void TopBar::updateControlsVisibility(anim::type animated) {
 
 void TopBar::setStories(rpl::producer<Dialogs::Stories::Content> content) {
 	// AyuGram disableStories
-	const auto &settings = AyuSettings::getInstance();
+	const auto &settings = WhiteSettings::getInstance();
 	if (settings.disableStories()) {
 		return;
 	}

@@ -24,6 +24,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 namespace MTP::details {
 namespace {
 
+constexpr auto kFilesSendBufferSize = 2 * 1024 * 1024;
+constexpr auto kFilesReceiveBufferSize = 2 * 1024 * 1024;
 constexpr auto kOpcodeContinuation = quint8(0x0);
 constexpr auto kOpcodeText = quint8(0x1);
 constexpr auto kOpcodeBinary = quint8(0x2);

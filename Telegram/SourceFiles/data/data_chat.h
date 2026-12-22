@@ -7,8 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
-#include "data/data_peer.h"
 #include "data/data_chat_participant_status.h"
+#include "data/data_peer.h"
 #include "data/data_peer_bot_commands.h"
 
 enum class ChatAdminRight;
@@ -25,7 +25,7 @@ enum class ChatDataFlag {
 	NoForwards = (1 << 8),
 	HasWelcomeMessages = (1 << 9),
 
-	AyuNoForwards = (1 << 31),
+	WhiteNoForwards = (1 << 31),
 };
 inline constexpr bool is_flag_type(ChatDataFlag) { return true; };
 using ChatDataFlags = base::flags<ChatDataFlag>;

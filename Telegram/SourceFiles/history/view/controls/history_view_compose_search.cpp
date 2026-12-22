@@ -15,10 +15,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_saved_messages.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
+#include "dialogs/ui/dialogs_layout.h"
 #include "dialogs/dialogs_key.h"
 #include "dialogs/dialogs_search_from_controllers.h" // SearchFromBox
 #include "dialogs/dialogs_search_tags.h"
-#include "dialogs/ui/dialogs_layout.h"
 #include "history/view/history_view_context_menu.h"
 #include "history/history.h"
 #include "history/history_item.h"
@@ -29,16 +29,20 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/labels.h"
 #include "ui/widgets/multi_select.h"
 #include "ui/widgets/popup_menu.h"
-#include "ui/widgets/shadow.h"
 #include "ui/widgets/scroll_area.h"
+#include "ui/widgets/shadow.h"
 #include "ui/painter.h"
 #include "ui/ui_utility.h"
 #include "window/window_session_controller.h"
+
 #include "styles/style_boxes.h"
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_dialogs.h"
 #include "styles/style_info.h"
+
+// AyuGram includes
+#include "white/features/privacy_blur/privacy_blur.h"
 
 namespace HistoryView {
 namespace {
@@ -799,7 +803,7 @@ bool BottomBar::handleKeyPress(not_null<QKeyEvent*> e) {
 			return true;
 		}
 	}
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
 	if (e->key() == Qt::Key_G) {
 		const auto modifiers = e->modifiers();
 		if (modifiers.testFlag(Qt::ControlModifier)) {
@@ -946,6 +950,13 @@ ComposeSearch::Inner::Inner(
 		})))
 , _apiSearch(history)
 , _calendarChat(history) {
+	// The query and the found messages; the back button stays sharp.
+	WhiteFeatures::PrivacyBlur::Watch(
+		_topBar.get(),
+		WhiteFeatures::PrivacyBlur::Part::Compose);
+	WhiteFeatures::PrivacyBlur::Watch(
+		_list.container.get(),
+		WhiteFeatures::PrivacyBlur::Part::Messages);
 	showAnimated();
 
 	rpl::combine(

@@ -7,30 +7,31 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/media/history_view_media_grouped.h"
 
-#include "history/history_item_components.h"
-#include "history/history_item.h"
-#include "history/history.h"
-#include "history/view/history_view_element.h"
-#include "history/view/history_view_cursor_state.h"
-#include "history/view/history_view_message.h"
 #include "data/data_document.h"
 #include "data/data_media_types.h"
 #include "data/data_session.h"
-#include "storage/storage_shared_media.h"
+#include "history/view/history_view_cursor_state.h"
+#include "history/view/history_view_element.h"
+#include "history/view/history_view_message.h"
+#include "history/history.h"
+#include "history/history_item.h"
+#include "history/history_item_components.h"
 #include "lang/lang_keys.h"
+#include "layout/layout_selection.h"
 #include "media/streaming/media_streaming_utility.h"
-#include "ui/grouped_layout.h"
+#include "storage/storage_shared_media.h"
 #include "ui/chat/chat_style.h"
 #include "ui/chat/message_bubble.h"
 #include "ui/text/text_options.h"
+#include "ui/grouped_layout.h"
 #include "ui/painter.h"
 #include "ui/power_saving.h"
-#include "layout/layout_selection.h"
+
 #include "styles/style_chat.h"
 
 // AyuGram includes
-#include "ayu/ayu_settings.h"
-#include "ayu/features/message_shot/message_shot.h"
+#include "white/white_settings.h"
+#include "white/features/message_shot/message_shot.h"
 
 
 namespace HistoryView {
@@ -441,7 +442,7 @@ void GroupedMedia::draw(Painter &p, const PaintContext &context) const {
 	const auto subpartHighlight = IsSubGroupSelection(highlight);
 
 	auto anyDeleted = false;
-	const auto &settings = AyuSettings::getInstance();
+	const auto &settings = WhiteSettings::getInstance();
 	const auto perItemOpacityEnabled = settings.semiTransparentDeletedMessages();
 	if (!perItemOpacityEnabled) {
 		for (const auto &part : _parts) {
@@ -492,7 +493,7 @@ void GroupedMedia::draw(Painter &p, const PaintContext &context) const {
 				&& !part.deletedAnimation.animating()) {
 				part.deletedAnimation.start(
 					[parent = _parent] {
-						if (!AyuSettings::getInstance().semiTransparentDeletedMessages()) {
+						if (!WhiteSettings::getInstance().semiTransparentDeletedMessages()) {
 							return false;
 						}
 						parent->repaint();
@@ -554,7 +555,7 @@ void GroupedMedia::draw(Painter &p, const PaintContext &context) const {
 	if (_parent->media() == this && (!_parent->hasBubble() || isBubbleBottom())) {
 		auto fullRight = width();
 		auto fullBottom = height();
-		if (needInfoDisplay() && !AyuFeatures::MessageShot::ignoreRender(AyuFeatures::MessageShot::RenderPart::Date)) {
+		if (needInfoDisplay() && !WhiteFeatures::MessageShot::ignoreRender(WhiteFeatures::MessageShot::RenderPart::Date)) {
 			_parent->drawInfo(
 				p,
 				context,
@@ -1020,7 +1021,7 @@ bool GroupedMedia::computeNeedBubble() const {
 }
 
 bool GroupedMedia::needInfoDisplay() const {
-	if (AyuFeatures::MessageShot::isTakingShot()) {
+	if (WhiteFeatures::MessageShot::isTakingShot()) {
 		return (_mode != Mode::Column);
 	}
 	const auto item = _parent->data();

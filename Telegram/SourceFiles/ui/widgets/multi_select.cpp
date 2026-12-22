@@ -7,20 +7,20 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/widgets/multi_select.h"
 
-#include "ui/widgets/buttons.h"
-#include "ui/widgets/fields/input_field.h"
-#include "ui/widgets/scroll_area.h"
+#include "lang/lang_keys.h"
 #include "ui/effects/animations.h"
 #include "ui/effects/cross_animation.h"
 #include "ui/text/text_options.h"
+#include "ui/widgets/fields/input_field.h"
+#include "ui/widgets/buttons.h"
+#include "ui/widgets/scroll_area.h"
 #include "ui/painter.h"
 #include "ui/ui_utility.h"
-#include "lang/lang_keys.h"
 
 #include <set>
 
 // AyuGram includes
-#include "ayu/ui/ayu_userpic.h"
+#include "white/ui/white_userpic.h"
 
 
 namespace Ui {
@@ -182,7 +182,7 @@ void Item::paintOnce(Painter &p, int x, int y, int outerWidth) {
 	}
 
 	auto radius = std::min(
-		AyuUserpic::ComputeRadius(_st.height),
+		WhiteUserpic::ComputeRadius(_st.height),
 		_st.height / 2);
 	auto inner = style::rtlrect(
 		x + radius,
@@ -244,7 +244,7 @@ void Item::paintDeleteButton(
 		PainterHighQualityEnabler hq(p);
 		const auto rect = style::rtlrect(
 			x, y, _st.height, _st.height, outerWidth);
-		AyuUserpic::PaintShape(p, rect);
+		WhiteUserpic::PaintShape(p, rect);
 	}
 
 	CrossAnimation::paint(

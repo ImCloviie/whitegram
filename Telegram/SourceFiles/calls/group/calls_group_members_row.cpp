@@ -9,19 +9,20 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "calls/group/calls_group_call.h"
 #include "calls/group/calls_group_common.h"
-#include "data/data_peer.h"
 #include "data/data_group_call.h"
+#include "data/data_peer.h"
+#include "lang/lang_keys.h"
+#include "ui/effects/ripple_animation.h"
 #include "ui/paint/arcs.h"
 #include "ui/paint/blobs.h"
 #include "ui/text/text_options.h"
-#include "ui/effects/ripple_animation.h"
 #include "ui/painter.h"
-#include "lang/lang_keys.h"
 #include "webrtc/webrtc_video_track.h"
+
 #include "styles/style_calls.h"
 
 // AyuGram includes
-#include "ayu/ui/ayu_userpic.h"
+#include "white/ui/white_userpic.h"
 
 
 namespace Calls::Group {
@@ -411,7 +412,7 @@ void MembersRow::paintBlobs(
 			st::groupCallMemberInactiveStatus,
 			st::groupCallMemberActiveStatus,
 			_speakingAnimation.value(_speaking ? 1. : 0.));
-	if (AyuUserpic::IsCircle()) {
+	if (WhiteUserpic::IsCircle()) {
 		_blobsAnimation->blobs.paint(p, brush);
 	} else {
 		const auto level = _blobsAnimation->blobs.currentLevel();
@@ -420,7 +421,7 @@ void MembersRow::paintBlobs(
 			const auto scale = blob.minScale + (1. - blob.minScale) * level;
 			const auto radius = blob.maxRadius;
 			const auto rectSize = 2. * radius;
-			const auto cornerRadius = AyuUserpic::ComputeRadiusF(rectSize);
+			const auto cornerRadius = WhiteUserpic::ComputeRadiusF(rectSize);
 			p.save();
 			p.scale(scale, scale);
 			p.setOpacity(p.opacity() * blob.alpha);

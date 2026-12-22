@@ -8,25 +8,25 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_chat_filters.h"
 
 #include "api/api_text_entities.h"
-#include "history/history.h"
-#include "data/data_peer.h"
-#include "data/data_user.h"
-#include "data/data_chat.h"
+#include "apiwrap.h"
 #include "data/data_channel.h"
-#include "data/data_session.h"
+#include "data/data_chat.h"
 #include "data/data_folder.h"
 #include "data/data_histories.h"
+#include "data/data_peer.h"
+#include "data/data_session.h"
+#include "data/data_user.h"
 #include "dialogs/dialogs_main_list.h"
 #include "history/history.h"
+#include "history/history.h"
 #include "history/history_unread_things.h"
-#include "ui/ui_utility.h"
-#include "ui/chat/more_chats_bar.h"
-#include "main/main_session.h"
 #include "main/main_app_config.h"
-#include "apiwrap.h"
+#include "main/main_session.h"
+#include "ui/chat/more_chats_bar.h"
+#include "ui/ui_utility.h"
 
 // AyuGram includes
-#include "ayu/ayu_settings.h"
+#include "white/white_settings.h"
 
 
 namespace Data {
@@ -397,7 +397,7 @@ ChatFilters::ChatFilters(not_null<Session*> owner)
 	_list.emplace_back();
 	crl::on_main(&owner->session(), [=] { load(); });
 
-	AyuSettings::getInstance().hideAllChatsFolderChanges()
+	WhiteSettings::getInstance().hideAllChatsFolderChanges()
 	| rpl::on_next([=](bool hide) {
 		if (!_loaded) {
 			return;
@@ -516,7 +516,7 @@ void ChatFilters::requestToggleTags(bool value, Fn<void()> fail) {
 
 void ChatFilters::received(const QVector<MTPDialogFilter> &list) {
 	// AyuGram hideAllChatsFolder
-	const auto &settings = AyuSettings::getInstance();
+	const auto &settings = WhiteSettings::getInstance();
 
 	auto position = 0;
 	auto changed = false;
@@ -558,7 +558,7 @@ void ChatFilters::received(const QVector<MTPDialogFilter> &list) {
 
 void ChatFilters::apply(const MTPUpdate &update) {
 	// AyuGram hideAllChatsFolder
-	const auto &settings = AyuSettings::getInstance();
+	const auto &settings = WhiteSettings::getInstance();
 
 	update.match([&](const MTPDupdateDialogFilter &data) {
 		if (const auto filter = data.vfilter()) {
@@ -950,7 +950,7 @@ FilterId ChatFilters::lookupId(int index) const {
 		return FilterId(); // AyuGram: fix crash when using `hideAllChatsFolder`
 	}
 
-	const auto &settings = AyuSettings::getInstance();
+	const auto &settings = WhiteSettings::getInstance();
 
 	if (_owner->session().user()->isPremium() || !_list.front().id() || settings.hideAllChatsFolder()) {
 		return _list[index].id();

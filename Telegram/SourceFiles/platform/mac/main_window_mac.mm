@@ -45,7 +45,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <IOKit/hidsystem/ev_keymap.h>
 
 // AyuGram includes
-#include "ayu/ayu_settings.h"
+#include "white/white_settings.h"
 
 
 @interface MainWindowObserver : NSObject {
@@ -308,7 +308,7 @@ void MainWindow::unreadCounterChangedHook() {
 }
 
 void MainWindow::updateDockCounter() {
-	const auto counter = AyuSettings::getInstance().hideNotificationBadge()
+	const auto counter = WhiteSettings::getInstance().hideNotificationBadge()
 		? 0
 		: Core::App().unreadBadge();
 
@@ -345,10 +345,6 @@ int32 ScreenNameChecksum(const QScreen *screen) {
 
 QString ScreenDisplayLabel(const QScreen *screen) {
 	return screen ? screen->name() : QString();
-}
-
-QRect ScreenAvailableGeometry(const QScreen *screen) {
-	return screen ? screen->availableGeometry() : QRect();
 }
 
 } // namespace

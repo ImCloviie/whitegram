@@ -7,27 +7,28 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/reactions/history_view_reactions_button.h"
 
+#include "base/event_filter.h"
+#include "core/click_handler_types.h"
+#include "data/data_changes.h"
+#include "data/data_message_reactions.h"
+#include "data/data_peer.h"
+#include "data/data_peer_values.h"
+#include "data/data_session.h"
 #include "history/view/history_view_cursor_state.h"
-#include "history/history_item.h"
 #include "history/history.h"
+#include "history/history_item.h"
+#include "lang/lang_keys.h"
+#include "main/main_session.h"
 #include "ui/chat/chat_style.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/ui_utility.h"
-#include "data/data_session.h"
-#include "data/data_changes.h"
-#include "data/data_peer_values.h"
-#include "data/data_peer.h"
-#include "data/data_message_reactions.h"
-#include "lang/lang_keys.h"
-#include "core/click_handler_types.h"
-#include "main/main_session.h"
-#include "base/event_filter.h"
+
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_menu_icons.h"
 
 // AyuGram includes
-#include "ayu/ui/ayu_userpic.h"
+#include "white/ui/white_userpic.h"
 
 
 namespace HistoryView::Reactions {
@@ -637,7 +638,7 @@ void Manager::paintButton(
 	if (expanded) {
 		q->fillRect(QRect(QPoint(), size), context.st->windowBg());
 	} else {
-		const auto radius = AyuUserpic::ComputeRadiusF(_inner.height());
+		const auto radius = WhiteUserpic::ComputeRadiusF(_inner.height());
 		const auto frame = _cachedRound.validateFrame(
 			frameIndex,
 			scale,
@@ -710,8 +711,8 @@ void Manager::paintButton(
 	}
 
 	if (expanded) {
-		const auto radiusMin = AyuUserpic::ComputeRadiusF(_inner.height());
-		const auto radiusMax = AyuUserpic::ComputeRadiusF(_inner.width());
+		const auto radiusMin = WhiteUserpic::ComputeRadiusF(_inner.height());
+		const auto radiusMax = WhiteUserpic::ComputeRadiusF(_inner.width());
 		_cachedRound.overlayExpandedBorder(
 			*q,
 			size,

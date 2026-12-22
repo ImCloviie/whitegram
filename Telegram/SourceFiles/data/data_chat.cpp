@@ -7,22 +7,22 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "data/data_chat.h"
 
+#include "api/api_invite_links.h"
+#include "apiwrap.h"
 #include "core/application.h"
-#include "data/data_user.h"
-#include "data/data_channel.h"
-#include "data/data_session.h"
+#include "data/notify/data_notify_settings.h"
 #include "data/data_changes.h"
+#include "data/data_channel.h"
 #include "data/data_group_call.h"
 #include "data/data_message_reactions.h"
-#include "data/notify/data_notify_settings.h"
+#include "data/data_session.h"
+#include "data/data_user.h"
 #include "history/history.h"
 #include "main/main_session.h"
-#include "apiwrap.h"
-#include "api/api_invite_links.h"
 
 // AyuGram includes
-#include "ayu/ayu_settings.h"
-#include "ayu/utils/telegram_helpers.h"
+#include "white/white_settings.h"
+#include "white/utils/telegram_helpers.h"
 
 
 namespace {
@@ -70,7 +70,7 @@ ChatAdminRightsInfo ChatData::defaultAdminRights(not_null<UserData*> user) {
 }
 
 bool ChatData::isAyuNoForwards() const {
-	return flags() & Flag::AyuNoForwards;
+	return flags() & Flag::WhiteNoForwards;
 }
 
 bool ChatData::allowsForwarding() const {
@@ -119,7 +119,7 @@ bool ChatData::anyoneCanAddMembers() const {
 
 void ChatData::setName(const QString &newName) {
 	auto filteredName = newName;
-	const auto &settings = AyuSettings::getInstance();
+	const auto &settings = WhiteSettings::getInstance();
 	if (settings.filterZalgo()) {
 		filteredName = filterZalgo(filteredName);
 	}

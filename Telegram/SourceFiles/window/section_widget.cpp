@@ -7,7 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/section_widget.h"
 
-#include "ayu/features/glass_effect/glass_effect.h"
+#include "white/features/eye_background/eye_background.h"
+#include "white/features/glass_effect/glass_effect.h"
 
 #include "mainwidget.h"
 #include "mainwindow.h"
@@ -16,35 +17,40 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "boxes/premium_preview_box.h"
 #include "core/application.h"
-#include "data/data_peer.h"
-#include "data/data_user.h"
+#include "data/data_changes.h"
+#include "data/data_cloud_themes.h"
 #include "data/data_document.h"
 #include "data/data_document_media.h"
-#include "data/data_changes.h"
-#include "data/data_session.h"
-#include "data/data_cloud_themes.h"
 #include "data/data_message_reactions.h"
+#include "data/data_peer.h"
 #include "data/data_peer_values.h"
+#include "data/data_session.h"
+#include "data/data_user.h"
 #include "history/history.h"
 #include "history/history_item.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "mainwidget.h"
+#include "mainwindow.h"
 #include "menu/menu_send.h"
 #include "settings/sections/settings_premium.h"
+#include "ui/chat/chat_theme.h"
 #include "ui/text/text_custom_emoji.h"
 #include "ui/toast/toast.h"
+#include "ui/painter.h"
+#include "ui/ui_utility.h"
+#include "window/themes/window_theme.h"
 #include "window/section_memento.h"
 #include "window/window_controller.h"
-#include "window/window_slide_animation.h"
 #include "window/window_session_controller.h"
-#include "window/themes/window_theme.h"
+#include "window/window_slide_animation.h"
 
 #include "styles/style_polls.h"
 
 #include <rpl/range.h>
 
 // AyuGram includes
-#include "ayu/ayu_settings.h"
+#include "white/white_settings.h"
 
 
 namespace Window {
@@ -386,12 +392,24 @@ void SectionWidget::PaintBackground(
 		QRect clip,
 		bool paused) {
 	auto p = QPainter(widget);
-	p.setOpacity(AyuFeatures::GlassEffect::BackgroundOpacity());
+	p.setOpacity(WhiteFeatures::GlassEffect::BackgroundOpacity());
 	if (fromy) {
 		p.translate(0, fromy);
 		clip = clip.translated(0, -fromy);
 	}
 	const auto fill = QSize(widget->width(), fillHeight);
+	// Previews in boxes keep the wallpaper: only sections get the eye.
+	using namespace WhiteFeatures;
+	const auto section = dynamic_cast<AbstractSectionWidget*>(widget.get());
+	// On glass the window paints the eye under every panel.
+	const auto eye = !section
+		? false
+		: (GlassEffect::BackgroundOpacity() < 1.)
+		? EyeBackground::Enabled()
+		: EyeBackground::Paint(p, widget, fill, fromy, clip);
+	if (eye) {
+		return;
+	}
 	PaintBackground(p, theme, fill, clip, paused);
 }
 
@@ -588,7 +606,7 @@ auto ChatThemeValueFromPeer(
 -> rpl::producer<std::shared_ptr<Ui::ChatTheme>> {
 	auto cloud = rpl::combine(
 		MaybeCloudThemeValueFromPeer(peer),
-		AyuSettings::getInstance().disableCustomBackgroundsValue()
+		WhiteSettings::getInstance().disableCustomBackgroundsValue()
 	) | rpl::map([=](ResolvedTheme resolved, bool disableCustomBackgrounds)
 	-> rpl::producer<std::shared_ptr<Ui::ChatTheme>> {
 		// this check ensures that background is not a pattern wallpaper in a private chat

@@ -6,50 +6,27 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "data/data_session.h"
-#include "ayu/data/ayu_database.h"
-#include "ayu/features/whitegram_e2ee/whitegram_e2ee.h"
-#include "ayu/features/whitegram_plugins/whitegram_plugins.h"
+#include "white/data/white_database.h"
+#include "white/features/whitegram_e2ee/whitegram_e2ee.h"
+#include "white/features/whitegram_plugins/whitegram_plugins.h"
 #include "data/data_peer.h"
 #include <QBuffer>
 
-#include "main/main_session.h"
-#include "main/main_session_settings.h"
-#include "main/main_app_config.h"
-#include "apiwrap.h"
-#include "mainwidget.h"
 #include "api/api_bot.h"
 #include "api/api_premium.h"
 #include "api/api_text_entities.h"
 #include "api/api_user_names.h"
+#include "apiwrap.h"
+#include "base/platform/base_platform_info.h"
+#include "base/call_delayed.h"
+#include "base/options.h"
+#include "base/random.h"
+#include "base/unixtime.h"
+#include "boxes/abstract_box.h"
 #include "chat_helpers/stickers_lottie.h"
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "core/mime_type.h" // Core::IsMimeSticker
-#include "ui/image/image_location_factory.h" // Images::FromPhotoSize
-#include "ui/text/format_values.h" // Ui::FormatPhone
-#include "ui/color_int_conversion.h"
-#include "export/export_manager.h"
-#include "export/view/export_view_panel_controller.h"
-#include "mtproto/mtproto_config.h"
-#include "tgw/tgw_storage.h"
-#include "wallet/wallet_session.h"
-#include "wallet/wallet_transfer_messages.h"
-#include "window/notifications_manager.h"
-#include "history/history.h"
-#include "history/history_item.h"
-#include "history/history_item_components.h"
-#include "history/history_streamed_drafts.h"
-#include "history/view/media/history_view_media.h"
-#include "history/view/history_view_element.h"
-#include "inline_bots/inline_bot_layout_item.h"
-#include "storage/storage_account.h"
-#include "storage/storage_encrypted_file.h"
-#include "media/player/media_player_instance.h" // instance()->play()
-#include "media/audio/media_audio.h"
-#include "boxes/abstract_box.h"
-#include "passport/passport_form_controller.h"
-#include "iv/iv_data.h"
-#include "lang/lang_keys.h" // tr::lng_deleted(tr::now) in user name
 #include "data/business/data_business_chatbots.h"
 #include "data/business/data_business_info.h"
 #include "data/business/data_shortcut_messages.h"
@@ -57,55 +34,79 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/components/scheduled_messages.h"
 #include "data/components/sponsored_messages.h"
 #include "data/components/welcome_messages.h"
-#include "data/stickers/data_stickers.h"
 #include "data/notify/data_notify_settings.h"
+#include "data/stickers/data_stickers.h"
 #include "data/data_ai_compose_tones.h"
 #include "data/data_bot_app.h"
 #include "data/data_changes.h"
-#include "data/data_group_call.h"
-#include "data/data_folder.h"
 #include "data/data_channel.h"
 #include "data/data_chat.h"
-#include "data/data_user.h"
-#include "data/data_file_origin.h"
-#include "data/data_download_manager.h"
-#include "data/data_web_page.h"
-#include "iv/iv_rich_page.h"
-#include "data/data_game.h"
-#include "data/data_poll.h"
-#include "data/data_replies_list.h"
 #include "data/data_chat_filters.h"
-#include "dialogs/dialogs_entry.h"
-#include "dialogs/dialogs_row.h"
-#include "base/options.h"
-#include "data/data_send_action.h"
-#include "data/data_message_reactions.h"
-#include "data/data_emoji_statuses.h"
-#include "data/data_forum_icons.h"
 #include "data/data_cloud_themes.h"
+#include "data/data_download_manager.h"
+#include "data/data_emoji_statuses.h"
+#include "data/data_file_origin.h"
+#include "data/data_folder.h"
+#include "data/data_forum.h"
+#include "data/data_forum_icons.h"
+#include "data/data_forum_topic.h"
+#include "data/data_game.h"
+#include "data/data_group_call.h"
+#include "data/data_histories.h"
+#include "data/data_media_rotation.h"
+#include "data/data_message_reactions.h"
+#include "data/data_peer_values.h"
+#include "data/data_poll.h"
+#include "data/data_premium_limits.h"
+#include "data/data_replies_list.h"
 #include "data/data_saved_messages.h"
 #include "data/data_saved_music.h"
 #include "data/data_saved_sublist.h"
+#include "data/data_send_action.h"
 #include "data/data_stories.h"
 #include "data/data_streaming.h"
-#include "data/data_media_rotation.h"
-#include "data/data_histories.h"
-#include "data/data_peer_values.h"
-#include "data/data_premium_limits.h"
-#include "data/data_forum.h"
-#include "data/data_forum_topic.h"
 #include "data/data_todo_list.h"
-#include "base/platform/base_platform_info.h"
-#include "base/unixtime.h"
-#include "base/call_delayed.h"
-#include "base/random.h"
+#include "data/data_user.h"
+#include "data/data_web_page.h"
+#include "dialogs/dialogs_entry.h"
+#include "dialogs/dialogs_row.h"
+#include "export/view/export_view_panel_controller.h"
+#include "export/export_manager.h"
+#include "history/view/media/history_view_media.h"
+#include "history/view/history_view_element.h"
+#include "history/history.h"
+#include "history/history_item.h"
+#include "history/history_item_components.h"
+#include "history/history_streamed_drafts.h"
+#include "inline_bots/inline_bot_layout_item.h"
+#include "iv/iv_data.h"
+#include "iv/iv_rich_page.h"
+#include "lang/lang_keys.h" // tr::lng_deleted(tr::now) in user name
+#include "main/main_app_config.h"
+#include "main/main_session.h"
+#include "main/main_session_settings.h"
+#include "mainwidget.h"
+#include "media/audio/media_audio.h"
+#include "media/player/media_player_instance.h" // instance()->play()
+#include "mtproto/mtproto_config.h"
+#include "passport/passport_form_controller.h"
 #include "spellcheck/spellcheck_highlight_syntax.h"
+#include "storage/storage_account.h"
+#include "storage/storage_encrypted_file.h"
+#include "tgw/tgw_storage.h"
+#include "ui/image/image_location_factory.h" // Images::FromPhotoSize
+#include "ui/text/format_values.h" // Ui::FormatPhone
+#include "ui/color_int_conversion.h"
+#include "wallet/wallet_session.h"
+#include "wallet/wallet_transfer_messages.h"
+#include "window/notifications_manager.h"
 
 // AyuGram includes
-#include "ayu/ayu_settings.h"
-#include "ayu/data/messages_storage.h"
-#include "ayu/features/filters/filters_controller.h"
-#include "ayu/utils/telegram_helpers.h"
+#include "white/white_settings.h"
+#include "white/data/messages_storage.h"
+#include "white/features/filters/filters_controller.h"
+#include "white/utils/telegram_helpers.h"
+#include "white/features/local_pins/local_pins.h"
 
 
 namespace Data {
@@ -283,6 +284,7 @@ void EnumerateWebPagePhotos(
 	case WebPageType::Story:
 	case WebPageType::StoryAlbum:
 	case WebPageType::NewBot:
+	case WebPageType::BotInvite:
 	case WebPageType::VoiceChat:
 	case WebPageType::Livestream:
 	case WebPageType::ConferenceCall: return true;
@@ -461,7 +463,7 @@ Session::Session(not_null<Main::Session*> session)
 		}, _lifetime);
 
 		// AyuGram disableStories
-		const auto &settings = AyuSettings::getInstance();
+		const auto &settings = WhiteSettings::getInstance();
 		if (!settings.disableStories()) {
 			_stories->loadMore(Data::StorySourcesList::NotHidden);
 		}
@@ -715,7 +717,7 @@ not_null<UserData*> Session::processUser(const MTPUser &data) {
 			}
 		}
 		
-		AyuDatabase::updateCachedUser(cached);
+		WhiteDatabase::updateCachedUser(cached);
 	}
 
 	auto minimal = false;
@@ -802,6 +804,7 @@ not_null<UserData*> Session::processUser(const MTPUser &data) {
 				| Flag::MutualContact
 				| Flag::DiscardMinPhoto
 				| Flag::StoriesHidden
+				| Flag::CloseFriend
 				: Flag());
 		const auto storiesState = minimal
 			? std::optional<Data::Stories::PeerSourceState>()
@@ -844,6 +847,7 @@ not_null<UserData*> Session::processUser(const MTPUser &data) {
 					? Flag()
 					: Flag::DiscardMinPhoto)
 				| (data.is_stories_hidden() ? Flag::StoriesHidden : Flag())
+				| (data.is_close_friend() ? Flag::CloseFriend : Flag())
 				: Flag());
 		result->setFlags((result->flags() & ~flagsMask) | flagsSet);
 		result->setBotVerifyDetailsIcon(
@@ -1071,7 +1075,7 @@ not_null<PeerData*> Session::processChat(const MTPChat &data) {
 			| Flag::CallActive
 			| Flag::CallNotEmpty
 			| Flag::NoForwards
-			| Flag::AyuNoForwards;
+			| Flag::WhiteNoForwards;
 		const auto flagsSet = (data.is_left() ? Flag::Left : Flag())
 			| (data.is_creator() ? Flag::Creator : Flag())
 			| (data.is_deactivated() ? Flag::Deactivated : Flag())
@@ -1082,7 +1086,7 @@ not_null<PeerData*> Session::processChat(const MTPChat &data) {
 				? Flag::CallNotEmpty
 				: Flag())
 			| (data.is_noforwards() ? Flag::NoForwards : Flag())
-			| (data.is_ayuNoforwards() ? Flag::AyuNoForwards : Flag());
+			| (data.is_ayuNoforwards() ? Flag::WhiteNoForwards : Flag());
 		chat->setFlags((chat->flags() & ~flagsMask) | flagsSet);
 		chat->count = data.vparticipants_count().v;
 
@@ -1195,7 +1199,7 @@ not_null<PeerData*> Session::processChat(const MTPChat &data) {
 				? (Flag::Left | Flag::Creator)
 				: Flag())
 			| Flag::NoForwards
-			| Flag::AyuNoForwards
+			| Flag::WhiteNoForwards
 			| Flag::JoinToWrite
 			| Flag::RequestToJoin
 			| Flag::Forum
@@ -1246,7 +1250,7 @@ not_null<PeerData*> Session::processChat(const MTPChat &data) {
 					| (data.is_creator() ? Flag::Creator : Flag()))
 				: Flag())
 			| (data.is_noforwards() ? Flag::NoForwards : Flag())
-			| (data.is_ayuNoforwards() ? Flag::AyuNoForwards : Flag())
+			| (data.is_ayuNoforwards() ? Flag::WhiteNoForwards : Flag())
 			| (data.is_join_to_send() ? Flag::JoinToWrite : Flag())
 			| (data.is_join_request() ? Flag::RequestToJoin : Flag())
 			| ((data.is_forum() && data.is_megagroup())
@@ -2220,7 +2224,7 @@ bool Session::queryDocumentVisibility(
 }
 
 
-[[nodiscard]] auto Session::itemVisibilityQueries() const
+auto Session::itemVisibilityQueries() const
 -> rpl::producer<Session::ItemVisibilityQuery> {
 	return _itemVisibilityQueries.events();
 }
@@ -2848,6 +2852,9 @@ void Session::setPinnedFromEntryList(Dialogs::Key key, bool pinned) {
 	Expects(key.entry()->folderKnown());
 
 	const auto list = chatsListFor(key.entry())->pinned();
+	if (!pinned && WhiteFeatures::LocalPins::IsLocalKey(key)) {
+		pinned = true;
+	}
 	if (pinned) {
 		list->addPinned(key);
 	} else {
@@ -2878,6 +2885,7 @@ void Session::applyPinnedChats(
 		});
 	}
 	chatsList(folder)->pinned()->applyList(this, list);
+	WhiteFeatures::LocalPins::Reapply(this, folder);
 	notifyPinnedDialogsOrderUpdated();
 }
 
@@ -2977,6 +2985,9 @@ bool Session::pinnedCanPin(not_null<Dialogs::Entry*> entry) const {
 		return pinnedChatsOrder(forum).size() < pinnedChatsLimit(forum);
 	} else {
 		const auto folder = entry->folder();
+		if (entry->asHistory() && WhiteFeatures::LocalPins::Enabled()) {
+			return true;
+		}
 		return pinnedChatsOrder(folder).size() < pinnedChatsLimit(folder);
 	}
 }
@@ -3024,9 +3035,17 @@ rpl::producer<int> Session::maxPinnedChatsLimitValue(
 	// We always use premium limit in the MainList limit producer,
 	// because it slices the list to that limit. We don't want to slice
 	// premium-ly added chats from the pinned list because of sync issues.
-	return _session->appConfig().value(
-	) | rpl::map([folder, limits = Data::PremiumLimits(_session)] {
-		return folder
+	// Whitegram: local pins above the cloud limit must not be sliced off.
+	constexpr auto kLocalPinsLimit = 1000;
+	return rpl::combine(
+		_session->appConfig().value() | rpl::map([] { return 0; }),
+		WhiteSettings::getInstance().unlimitedPinsValue()
+	) | rpl::map([folder, limits = Data::PremiumLimits(_session)](
+			int,
+			bool unlimited) {
+		return unlimited
+			? kLocalPinsLimit
+			: folder
 			? limits.dialogsFolderPinnedPremium()
 			: limits.dialogsPinnedPremium();
 	});
@@ -3145,7 +3164,7 @@ void Session::updateEditedMessage(const MTPMessage &data) {
 	}
 
 	// AyuGram saveMessagesHistory
-	const auto &settings = AyuSettings::getInstance();
+	const auto &settings = WhiteSettings::getInstance();
 	HistoryMessageEdition edit;
 
 	if (data.type() != mtpc_message) {
@@ -3161,7 +3180,7 @@ void Session::updateEditedMessage(const MTPMessage &data) {
 			goto proceed;
 		}
 
-		AyuMessages::addEditedMessage(existing);
+		WhiteMessages::addEditedMessage(existing);
 	}
 
 	FiltersController::invalidate(existing);

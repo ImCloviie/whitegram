@@ -7,8 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "api/api_transcribes.h"
 
-#include "apiwrap.h"
 #include "api/api_text_entities.h"
+#include "apiwrap.h"
 #include "data/data_channel.h"
 #include "data/data_document.h"
 #include "data/data_peer.h"
@@ -21,6 +21,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
 #include "spellcheck/spellcheck_types.h"
+#include "white/features/voice_transcribe/voice_transcribe.h"
 
 namespace Api {
 
@@ -30,6 +31,9 @@ Transcribes::Transcribes(not_null<ApiWrap*> api)
 }
 
 bool Transcribes::isRated(not_null<HistoryItem*> item) const {
+	if (entry(item).local) {
+		return true;
+	}
 	const auto fullId = item->fullId();
 	for (const auto &[transcribeId, id] : _ids) {
 		if (id == fullId) {
@@ -107,6 +111,21 @@ void Transcribes::toggle(not_null<HistoryItem*> item) {
 	if (i == _map.end()) {
 		load(item);
 		_session->data().requestItemResize(item);
+	} else if (i->second.local
+		&& (i->second.pending
+			|| (i->second.failed && !i->second.toolong))) {
+		const auto retry = i->second.failed;
+		const auto roundview = i->second.roundview;
+		_map.erase(i);
+		if (retry) {
+			load(item);
+		} else {
+			WhiteFeatures::VoiceTranscribe::Cancel(item);
+		}
+		if (roundview) {
+			_session->data().requestItemViewRefresh(item);
+		}
+		_session->data().requestItemResize(item);
 	} else if (!i->second.requestId) {
 		i->second.shown = !i->second.shown;
 		if (i->second.roundview) {
@@ -170,6 +189,23 @@ void Transcribes::apply(const MTPDupdateTranscribedAudio &update) {
 	}
 }
 
+void Transcribes::applyLocal(FullMsgId id, const Entry &result) {
+	const auto i = _map.find(id);
+	if (i == _map.end() || !i->second.local) {
+		return;
+	}
+	i->second.result = result.result;
+	i->second.pending = result.pending;
+	i->second.failed = result.failed;
+	i->second.toolong = result.toolong;
+	if (const auto item = _session->data().message(id)) {
+		if (i->second.roundview) {
+			_session->data().requestItemViewRefresh(item);
+		}
+		_session->data().requestItemResize(item);
+	}
+}
+
 void Transcribes::load(not_null<HistoryItem*> item) {
 	if (!item->isHistoryEntry() || item->isLocal()) {
 		return;
@@ -185,6 +221,17 @@ void Transcribes::load(not_null<HistoryItem*> item) {
 		}
 	};
 	const auto id = item->fullId();
+	if (WhiteFeatures::VoiceTranscribe::Local()) {
+		auto &entry = _map.emplace(id).first->second;
+		entry.shown = true;
+		entry.pending = true;
+		entry.local = true;
+		toggleRound(item, entry);
+		if (!WhiteFeatures::VoiceTranscribe::Request(item)) {
+			_map.remove(id);
+		}
+		return;
+	}
 	const auto requestId = _api.request(MTPmessages_TranscribeAudio(
 		item->history()->peer->input(),
 		MTP_int(item->id)

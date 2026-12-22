@@ -7,7 +7,7 @@
 ## Как это работает
 
 - В `Whitegram.exe` вкомпилирован движок `Whitegram::Plugins`
-  (`Telegram/SourceFiles/ayu/features/whitegram_plugins/`).
+  (`Telegram/SourceFiles/white/features/whitegram_plugins/`).
 - При запуске клиент поднимает встроенный интерпретатор Python из папки
   `python/` рядом с `Whitegram.exe` и загружает хост `whitegram_host.py`.
 - Каждый плагин — это один файл `*.plugin`: обычный Python-скрипт, в котором
@@ -28,6 +28,16 @@
 | Черновики | `on_draft_transform(text)` + `Ctrl+Alt+P` в поле ввода |
 | Настройки плагина | `create_settings()` → переключатели/кнопки в боксе настроек плагина |
 | API клиента | `toast`, `send_message`, `edit_message`, `peer_info`, `history`, `show_alert`, `open_url`, `copy`, `run_on_main` |
+| Лог | `self.logger.info(...)`, `print(...)` и трейсбеки ошибок пишутся в `log.txt` с префиксом `WhitegramPlugins:` |
+
+Хуки отправки идут цепочкой: `MODIFY` передаёт изменённый текст следующему
+плагину, `CANCEL` останавливает отправку. Исключение в плагине (включая
+`sys.exit()`) только логируется; зависший больше 10 секунд вызов
+прерывается `TimeoutError`, после чего включается безопасный режим.
+
+Проверочный плагин: `plugins/test_python_plugin/test_python_plugin.plugin`
+(`/pytest`, `!ping`, `/pycrash`). Проверка хоста без сборки:
+`python -I -X utf8 Telegram/SourceFiles/white/features/whitegram_plugins/smoke_test.py`.
 
 ## Безопасность
 

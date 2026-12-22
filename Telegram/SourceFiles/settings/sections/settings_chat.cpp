@@ -7,84 +7,84 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "settings/sections/settings_chat.h"
 
-#include "settings/settings_common_session.h"
-
+#include "base/platform/base_platform_info.h"
 #include "base/timer_rpl.h"
-#include "settings/settings_builder.h"
-#include "settings/sections/settings_advanced.h"
-#include "settings/sections/settings_main.h"
-#include "settings/sections/settings_privacy_security.h"
-#include "settings/sections/settings_shortcuts.h"
-#include "boxes/abstract_box.h"
 #include "boxes/peers/edit_peer_color_box.h"
+#include "boxes/abstract_box.h"
+#include "boxes/background_box.h"
+#include "boxes/background_preview_box.h"
 #include "boxes/connection_box.h"
 #include "boxes/reactions_settings_box.h"
 #include "boxes/stickers_box.h"
-#include "ui/boxes/confirm_box.h"
-#include "boxes/background_box.h"
-#include "boxes/background_preview_box.h"
-#include "dialogs/ui/dialogs_quick_action_context.h"
-#include "dialogs/dialogs_quick_action.h"
-#include "ui/boxes/choose_font_box.h"
-#include "ui/wrap/vertical_layout.h"
-#include "ui/wrap/slide_wrap.h"
-#include "ui/widgets/fields/input_field.h"
-#include "ui/widgets/buttons.h"
-#include "ui/widgets/checkbox.h"
-#include "ui/widgets/color_editor.h"
-#include "ui/widgets/labels.h"
-#include "ui/chat/attach/attach_extensions.h"
-#include "ui/chat/chat_style.h"
-#include "ui/chat/chat_theme.h"
-#include "ui/layers/generic_box.h"
-#include "ui/effects/radial_animation.h"
-#include "ui/style/style_palette_colorizer.h"
-#include "ui/toast/toast.h"
-#include "ui/image/image.h"
-#include "ui/painter.h"
-#include "ui/rect.h"
-#include "ui/vertical_list.h"
-#include "ui/ui_utility.h"
-#include "ui/widgets/menu/menu_add_action_callback.h"
-#include "history/view/history_view_quick_action.h"
-#include "lang/lang_keys.h"
-#include "lottie/lottie_icon.h"
-#include "window/themes/window_theme.h"
-#include "window/themes/window_themes_embedded.h"
-#include "window/themes/window_theme_editor_box.h"
-#include "window/themes/window_themes_cloud_list.h"
-#include "window/window_adaptive.h"
-#include "window/window_session_controller.h"
-#include "window/window_controller.h"
-#include "info/info_memento.h"
-#include "storage/localstorage.h"
-#include "core/file_utilities.h"
+#include "chat_helpers/emoji_sets_manager.h"
 #include "core/application.h"
 #include "core/core_settings.h"
-#include "data/data_session.h"
+#include "core/file_utilities.h"
 #include "data/data_cloud_themes.h"
 #include "data/data_file_origin.h"
 #include "data/data_message_reactions.h"
 #include "data/data_peer_values.h"
+#include "data/data_session.h"
 #include "data/data_user.h"
-#include "chat_helpers/emoji_sets_manager.h"
-#include "base/platform/base_platform_info.h"
-#include "support/support_common.h"
-#include "support/support_templates.h"
+#include "dialogs/ui/dialogs_quick_action_context.h"
+#include "dialogs/dialogs_quick_action.h"
+#include "history/view/history_view_quick_action.h"
+#include "info/info_memento.h"
+#include "lang/lang_keys.h"
+#include "lottie/lottie_icon.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
 #include "mainwidget.h"
+#include "settings/sections/settings_advanced.h"
+#include "settings/sections/settings_main.h"
+#include "settings/sections/settings_privacy_security.h"
+#include "settings/sections/settings_shortcuts.h"
+#include "settings/settings_builder.h"
+#include "settings/settings_common_session.h"
+#include "storage/localstorage.h"
+#include "support/support_common.h"
+#include "support/support_templates.h"
+#include "ui/boxes/choose_font_box.h"
+#include "ui/boxes/confirm_box.h"
+#include "ui/chat/attach/attach_extensions.h"
+#include "ui/chat/chat_style.h"
+#include "ui/chat/chat_theme.h"
+#include "ui/effects/radial_animation.h"
+#include "ui/image/image.h"
+#include "ui/layers/generic_box.h"
+#include "ui/style/style_palette_colorizer.h"
+#include "ui/toast/toast.h"
+#include "ui/widgets/fields/input_field.h"
+#include "ui/widgets/menu/menu_add_action_callback.h"
+#include "ui/widgets/buttons.h"
+#include "ui/widgets/checkbox.h"
+#include "ui/widgets/color_editor.h"
+#include "ui/widgets/labels.h"
+#include "ui/wrap/slide_wrap.h"
+#include "ui/wrap/vertical_layout.h"
+#include "ui/painter.h"
+#include "ui/rect.h"
+#include "ui/ui_utility.h"
+#include "ui/vertical_list.h"
+#include "window/themes/window_theme.h"
+#include "window/themes/window_theme_editor_box.h"
+#include "window/themes/window_themes_cloud_list.h"
+#include "window/themes/window_themes_embedded.h"
+#include "window/window_adaptive.h"
+#include "window/window_controller.h"
+#include "window/window_session_controller.h"
+
 #include "styles/style_chat_helpers.h" // stickersRemove
-#include "styles/style_settings.h"
+#include "styles/style_dialogs.h"
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
+#include "styles/style_settings.h"
 #include "styles/style_window.h"
-#include "styles/style_dialogs.h"
 
 #include <QAction>
 
 // AyuGram includes
-#include "ayu/features/message_shot/message_shot.h"
+#include "white/features/message_shot/message_shot.h"
 #include "window/themes/window_theme_preview.h"
 
 
@@ -281,8 +281,8 @@ void ColorsPalette::show(Type type) {
 	}
 	list.insert(list.begin(), scheme->accentColor);
 	const auto &settings = Core::App().settings();
-	const auto messageShotSelected = AyuFeatures::MessageShot::isChoosingTheme()
-		? AyuFeatures::MessageShot::getSelectedColorFromDefault()
+	const auto messageShotSelected = WhiteFeatures::MessageShot::isChoosingTheme()
+		? WhiteFeatures::MessageShot::getSelectedColorFromDefault()
 		: std::optional<QColor>();
 	const auto color = messageShotSelected.has_value()
 		? messageShotSelected
@@ -2123,32 +2123,32 @@ void SetupDefaultThemes(
 	{
 		if (path.isEmpty()) { // for Default theme (otherwise doesn't dispaly name properly)
 			style::palette embeddedPalette;
-			const auto color = AyuFeatures::MessageShot::getSelectedColorFromDefault();
+			const auto color = WhiteFeatures::MessageShot::getSelectedColorFromDefault();
 			Window::Theme::PreparePaletteCallback(false, color)(embeddedPalette);
-			AyuFeatures::MessageShot::setPalette(embeddedPalette);
+			WhiteFeatures::MessageShot::setPalette(embeddedPalette);
 			return;
 		}
-		if (const auto color = AyuFeatures::MessageShot::getSelectedColorFromDefault()) {
-			const auto type = AyuFeatures::MessageShot::getSelectedFromDefault();
+		if (const auto color = WhiteFeatures::MessageShot::getSelectedColorFromDefault()) {
+			const auto type = WhiteFeatures::MessageShot::getSelectedFromDefault();
 			const auto scheme = ranges::find(kSchemesList, type, &Scheme::type);
 			if (scheme != end(kSchemesList)) {
 				const auto colorizer = ColorizerFrom(*scheme, *color);
 				auto instance = Window::Theme::Instance();
 				if (Window::Theme::LoadFromFile(path, &instance, nullptr, nullptr, colorizer)) {
-					AyuFeatures::MessageShot::setPalette(instance.palette);
+					WhiteFeatures::MessageShot::setPalette(instance.palette);
 					return;
 				}
 			}
 		}
 		const Data::CloudTheme theme;
 		if (const auto preview = PreviewFromFile(QByteArray(), path, theme)) {
-			AyuFeatures::MessageShot::setPalette(preview->instance.palette);
+			WhiteFeatures::MessageShot::setPalette(preview->instance.palette);
 		}
 	};
 
 	const auto chosen = [] {
-		if (AyuFeatures::MessageShot::isChoosingTheme()) {
-			return AyuFeatures::MessageShot::getSelectedFromDefault();
+		if (WhiteFeatures::MessageShot::isChoosingTheme()) {
+			return WhiteFeatures::MessageShot::getSelectedFromDefault();
 		}
 
 		const auto &object = Background()->themeObject();
@@ -2188,8 +2188,8 @@ void SetupDefaultThemes(
 	const auto schemeClicked = [=](
 			const Scheme &scheme,
 			Qt::KeyboardModifiers modifiers) {
-		if (AyuFeatures::MessageShot::isChoosingTheme()) {
-			AyuFeatures::MessageShot::setDefaultSelected(scheme.type);
+		if (WhiteFeatures::MessageShot::isChoosingTheme()) {
+			WhiteFeatures::MessageShot::setDefaultSelected(scheme.type);
 			updateMessageShotPalette(scheme.path);
 			return;
 		}
@@ -2240,8 +2240,8 @@ void SetupDefaultThemes(
 			? Window::Theme::SystemAccentColor()
 			: settings.themesAccentColors().get(type);
 		if (i != end(checks)) {
-			if (AyuFeatures::MessageShot::isChoosingTheme()) {
-				if (const auto color = AyuFeatures::MessageShot::getSelectedColorFromDefault()) {
+			if (WhiteFeatures::MessageShot::isChoosingTheme()) {
+				if (const auto color = WhiteFeatures::MessageShot::getSelectedColorFromDefault()) {
 					const auto colorizer = ColorizerFrom(*scheme, color.value());
 					i->second->setColors(ColorsFromScheme(*scheme, colorizer));
 				} else {
@@ -2264,11 +2264,11 @@ void SetupDefaultThemes(
 			anim::type::instant);
 	};
 	group->setChangedCallback([=, raw = group.get()](Type type) {
-		if (AyuFeatures::MessageShot::isChoosingTheme()) {
+		if (WhiteFeatures::MessageShot::isChoosingTheme()) {
 			palette->show(type);
 			refreshColorizer(type);
 			raw->setValue(type);
-			AyuFeatures::MessageShot::setDefaultSelected(type);
+			WhiteFeatures::MessageShot::setDefaultSelected(type);
 
 			const auto scheme = ranges::find(kSchemesList, type, &Scheme::type);
 			if (scheme == end(kSchemesList)) {
@@ -2372,12 +2372,12 @@ void SetupDefaultThemes(
 		}
 	}, block->lifetime());
 
-	if (AyuFeatures::MessageShot::isChoosingTheme()) {
+	if (WhiteFeatures::MessageShot::isChoosingTheme()) {
 		palette->selected() | rpl::on_next(
 			[=](QColor color)
 			{
-				AyuFeatures::MessageShot::setDefaultSelectedColor(color);
-				refreshColorizer(AyuFeatures::MessageShot::getSelectedFromDefault());
+				WhiteFeatures::MessageShot::setDefaultSelectedColor(color);
+				refreshColorizer(WhiteFeatures::MessageShot::getSelectedFromDefault());
 
 				const auto type = chosen();
 				const auto scheme = ranges::find(kSchemesList, type, &Scheme::type);
@@ -2389,9 +2389,9 @@ void SetupDefaultThemes(
 			},
 			container->lifetime());
 
-		AyuFeatures::MessageShot::resetDefaultSelectedEvents() | rpl::on_next([=]
+		WhiteFeatures::MessageShot::resetDefaultSelectedEvents() | rpl::on_next([=]
 			{
-				refreshColorizer(AyuFeatures::MessageShot::getSelectedFromDefault()); // hide colorizer
+				refreshColorizer(WhiteFeatures::MessageShot::getSelectedFromDefault()); // hide colorizer
 				group->setValue(Type(-1));
 			},
 			container->lifetime());
@@ -2399,7 +2399,7 @@ void SetupDefaultThemes(
 
 	palette->selected(
 	) | rpl::on_next([=](QColor color) {
-		if (AyuFeatures::MessageShot::isChoosingTheme()) {
+		if (WhiteFeatures::MessageShot::isChoosingTheme()) {
 			return;
 		}
 		if (Background()->editingTheme()) {

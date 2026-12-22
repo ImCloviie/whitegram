@@ -7,8 +7,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
-#include "ui/rp_widget.h"
 #include "base/object_ptr.h"
+#include "data/data_audio_msg_id.h"
+#include "ui/rp_widget.h"
 
 class QWheelEvent;
 
@@ -28,7 +29,8 @@ class VolumeController final : public Ui::RpWidget {
 public:
 	VolumeController(
 		QWidget *parent,
-		not_null<Window::SessionController*> controller);
+		not_null<Window::SessionController*> controller,
+		rpl::producer<AudioMsgId::Type> type);
 
 	void setIsVertical(bool vertical);
 	void outerWheelEvent(not_null<QWheelEvent*> e);
@@ -41,12 +43,14 @@ private:
 	void applyVolumeChange(float64 volume);
 
 	object_ptr<Ui::MediaSlider> _slider;
+	AudioMsgId::Type _type = AudioMsgId::Type::Song;
 
 };
 
 void PrepareVolumeDropdown(
 	not_null<Dropdown*> dropdown,
 	not_null<Window::SessionController*> controller,
+	rpl::producer<AudioMsgId::Type> type,
 	rpl::producer<not_null<QWheelEvent*>> outerWheelEvents);
 
 } // namespace Media::Player

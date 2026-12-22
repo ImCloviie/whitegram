@@ -7,21 +7,22 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "chat_helpers/tabbed_panel.h"
 
-#include "ui/widgets/shadow.h"
-#include "ui/image/image_prepare.h"
-#include "ui/ui_utility.h"
-#include "chat_helpers/tabbed_selector.h"
-#include "window/window_session_controller.h"
-#include "main/main_session.h"
-#include "data/data_session.h"
-#include "data/stickers/data_stickers.h"
-#include "core/application.h"
 #include "base/options.h"
+#include "chat_helpers/tabbed_selector.h"
+#include "core/application.h"
+#include "data/stickers/data_stickers.h"
+#include "data/data_session.h"
+#include "main/main_session.h"
+#include "ui/image/image_prepare.h"
+#include "ui/widgets/shadow.h"
+#include "ui/ui_utility.h"
+#include "window/window_session_controller.h"
+
 #include "styles/style_chat_helpers.h"
 
 // AyuGram includes
-#include "ayu/ayu_settings.h"
-#include "ayu/features/glass_effect/glass_effect.h"
+#include "white/white_settings.h"
+#include "white/features/glass_effect/glass_effect.h"
 
 
 namespace ChatHelpers {
@@ -41,7 +42,7 @@ base::options::toggle TabbedPanelShowOnClick({
 const char kOptionTabbedPanelShowOnClick[] = "tabbed-panel-show-on-click";
 
 bool ShowPanelOnClick() {
-	return !AyuSettings::getInstance().showEmojiPopup();
+	return !WhiteSettings::getInstance().showEmojiPopup();
 }
 
 TabbedPanel::TabbedPanel(
@@ -254,7 +255,7 @@ void TabbedPanel::paintEvent(QPaintEvent *e) {
 	} else {
 		if (!_cache.isNull()) _cache = QPixmap();
 		_shadow.paint(p, innerRect(), st::emojiPanRadius);
-		AyuFeatures::GlassEffect::PaintPopupBackdrop(
+		WhiteFeatures::GlassEffect::PaintPopupBackdrop(
 			p,
 			this,
 			innerRect(),
@@ -382,7 +383,12 @@ void TabbedPanel::startOpacityAnimation(bool hiding) {
 
 void TabbedPanel::startShowAnimation() {
 	if (!_a_show.animating()) {
+		const auto ratio = style::DevicePixelRatio();
 		auto image = grabForAnimation();
+		if (image.size() != size() * ratio) {
+			// Rendering the selector can relayout the window and resize us.
+			image = grabForAnimation();
+		}
 
 		const auto origin = _showAnimationOrigin.value_or(_dropDown
 			? Ui::PanelAnimation::Origin::TopRight
@@ -390,12 +396,11 @@ void TabbedPanel::startShowAnimation() {
 		_showAnimation = std::make_unique<Ui::PanelAnimation>(
 			_selector->st().showAnimation,
 			origin);
-		auto inner = rect().marginsRemoved(st::emojiPanMargins);
+		const auto full = QRect(QPoint(), image.size() / ratio);
+		const auto inner = full.marginsRemoved(st::emojiPanMargins);
 		_showAnimation->setFinalImage(
 			std::move(image),
-			QRect(
-				inner.topLeft() * style::DevicePixelRatio(),
-				inner.size() * style::DevicePixelRatio()),
+			QRect(inner.topLeft() * ratio, inner.size() * ratio),
 			st::emojiPanRadius);
 		_showAnimation->setCornerMasks(Images::CornersMask(st::emojiPanRadius));
 		_showAnimation->start();
@@ -488,7 +493,7 @@ void TabbedPanel::showStarted() {
 }
 
 bool TabbedPanel::eventFilter(QObject *obj, QEvent *e) {
-	const auto &settings = AyuSettings::getInstance();
+	const auto &settings = WhiteSettings::getInstance();
 
 	if (!settings.showEmojiPopup()) {
 		return false;

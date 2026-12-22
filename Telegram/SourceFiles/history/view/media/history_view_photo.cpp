@@ -8,48 +8,49 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/media/history_view_photo.h"
 
 #include "boxes/send_credits_box.h"
-#include "history/history_item_components.h"
-#include "history/history_item.h"
-#include "history/history.h"
-#include "history/view/history_view_element.h"
-#include "history/view/history_view_message.h"
-#include "history/view/history_view_cursor_state.h"
-#include "history/view/media/history_view_media_common.h"
-#include "history/view/media/history_view_media_spoiler.h"
-#include "lang/lang_keys.h"
-#include "media/streaming/media_streaming_instance.h"
-#include "media/streaming/media_streaming_player.h"
-#include "media/streaming/media_streaming_document.h"
-#include "media/streaming/media_streaming_utility.h"
-#include "main/main_session.h"
-#include "main/main_session_settings.h"
-#include "ui/image/image.h"
-#include "ui/effects/spoiler_mess.h"
-#include "ui/effects/ripple_animation.h"
-#include "ui/chat/chat_style.h"
-#include "ui/text/text_utilities.h"
-#include "ui/grouped_layout.h"
-#include "ui/rect.h"
-#include "ui/cached_round_corners.h"
-#include "ui/painter.h"
-#include "ui/power_saving.h"
-#include "ui/ui_utility.h"
+#include "core/application.h"
+#include "core/ui_integration.h"
+#include "data/data_auto_download.h"
+#include "data/data_file_click_handler.h"
+#include "data/data_file_origin.h"
+#include "data/data_photo.h"
+#include "data/data_photo_media.h"
 #include "data/data_session.h"
 #include "data/data_stories.h"
 #include "data/data_streaming.h"
-#include "data/data_photo.h"
-#include "data/data_photo_media.h"
-#include "data/data_file_click_handler.h"
-#include "data/data_file_origin.h"
-#include "data/data_auto_download.h"
 #include "data/data_web_page.h"
-#include "core/application.h"
-#include "core/ui_integration.h"
+#include "history/view/media/history_view_media_common.h"
+#include "history/view/media/history_view_media_spoiler.h"
+#include "history/view/history_view_cursor_state.h"
+#include "history/view/history_view_element.h"
+#include "history/view/history_view_message.h"
+#include "history/history.h"
+#include "history/history_item.h"
+#include "history/history_item_components.h"
+#include "lang/lang_keys.h"
+#include "main/main_session.h"
+#include "main/main_session_settings.h"
+#include "media/streaming/media_streaming_document.h"
+#include "media/streaming/media_streaming_instance.h"
+#include "media/streaming/media_streaming_player.h"
+#include "media/streaming/media_streaming_utility.h"
+#include "ui/chat/chat_style.h"
+#include "ui/effects/ripple_animation.h"
+#include "ui/effects/spoiler_mess.h"
+#include "ui/image/image.h"
+#include "ui/text/text_utilities.h"
+#include "ui/cached_round_corners.h"
+#include "ui/grouped_layout.h"
+#include "ui/painter.h"
+#include "ui/power_saving.h"
+#include "ui/rect.h"
+#include "ui/ui_utility.h"
+
 #include "styles/style_chat.h"
 
 // AyuGram includes
-#include "ayu/features/message_shot/message_shot.h"
-#include "ayu/ui/ayu_userpic.h"
+#include "white/features/message_shot/message_shot.h"
+#include "white/ui/white_userpic.h"
 
 
 namespace HistoryView {
@@ -520,7 +521,7 @@ void Photo::draw(Painter &p, const PaintContext &context) const {
 			p.setBrush(over ? st->msgDateImgBgOver() : st->msgDateImgBg());
 		}
 	}
-	if (paintInCenter && !AyuFeatures::MessageShot::isTakingShot()) {
+	if (paintInCenter && !WhiteFeatures::MessageShot::isTakingShot()) {
 		const auto radialOpacity = (radial && loaded && !_data->uploading())
 			? _animation->radial.opacity() :
 			1.;
@@ -654,7 +655,7 @@ void Photo::validateUserpicImageCache(QSize size, bool forum) const {
 	const auto shape = forumValue
 		? Ui::PeerUserpicShape::Forum
 		: Ui::PeerUserpicShape::Circle;
-	if (AyuUserpic::ShouldOverrideShape(shape)) {
+	if (WhiteUserpic::ShouldOverrideShape(shape)) {
 		original = Images::Round(
 			std::move(original),
 			ImageRoundRadius::AyuUserpic);
@@ -759,8 +760,8 @@ void Photo::paintUserpicFrame(
 		const auto shape = forum
 			? Ui::PeerUserpicShape::Forum
 			: Ui::PeerUserpicShape::Circle;
-		if (AyuUserpic::ShouldOverrideShape(shape)) {
-			AyuUserpic::ApplyFrameRounding(
+		if (WhiteUserpic::ShouldOverrideShape(shape)) {
+			WhiteUserpic::ApplyFrameRounding(
 				request,
 				_streamed->roundingCorners,
 				_streamed->roundingMask,
@@ -996,7 +997,7 @@ void Photo::drawGrouped(
 			|| (!loaded && !_data->loading())
 			|| _data->waitingForAlbum()
 			|| ttlCovered);
-	if (paintInCenter && !AyuFeatures::MessageShot::isTakingShot()) {
+	if (paintInCenter && !WhiteFeatures::MessageShot::isTakingShot()) {
 		const auto radialOpacity = radial
 			? _animation->radial.opacity()
 			: 1.;
@@ -1111,11 +1112,11 @@ bool Photo::dataLoaded() const {
 }
 
 bool Photo::needInfoDisplay() const {
-	if (AyuFeatures::MessageShot::ignoreRender(AyuFeatures::MessageShot::RenderPart::Date)) {
+	if (WhiteFeatures::MessageShot::ignoreRender(WhiteFeatures::MessageShot::RenderPart::Date)) {
 		return false;
 	}
 
-	if (AyuFeatures::MessageShot::isTakingShot()) {
+	if (WhiteFeatures::MessageShot::isTakingShot()) {
 		return true;
 	}
 

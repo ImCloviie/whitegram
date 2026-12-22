@@ -35,11 +35,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/effects/animations.h"
 #include "ui/style/style_core_palette.h"
 
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
 #include "platform/mac/global_menu_mac.h"
-#endif // Q_OS_MAC
+#endif // Q_OS_MACOS
 
-#include "ayu/features/tg_ws_proxy/tg_ws_proxy.h"
+#include "white/features/tg_ws_proxy/tg_ws_proxy.h"
 
 #include <QtCore/QLockFile>
 #include <QtGui/QSessionManager>
@@ -120,9 +120,9 @@ bool Sandbox::QuitOnStartRequested = false;
 Sandbox::Sandbox(int &argc, char **argv)
 : QApplication(argc, argv)
 , _mainThreadId(QThread::currentThreadId()) {
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
 	Platform::CreateGlobalMenu();
-#endif // Q_OS_MAC
+#endif // Q_OS_MACOS
 }
 
 int Sandbox::start() {
@@ -357,9 +357,9 @@ void Sandbox::setupScreenScale() {
 }
 
 Sandbox::~Sandbox() {
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
 	Platform::DestroyGlobalMenu();
-#endif // Q_OS_MAC
+#endif // Q_OS_MACOS
 }
 
 bool Sandbox::event(QEvent *e) {
@@ -498,7 +498,7 @@ void Sandbox::singleInstanceChecked() {
 	// WHY: an orphaned tg-ws-proxy from 2.3.0-2.3.1 holds tdata/working,
 	// which made the next launch fail; stop it and try once more.
 	const auto retryAfterOrphans = [] {
-		return AyuFeatures::TgWsProxy::KillOrphans()
+		return WhiteFeatures::TgWsProxy::KillOrphans()
 			&& (CrashReports::Restart() != CrashReports::CantOpen);
 	};
 	const auto result = CrashReports::Start();
@@ -798,6 +798,10 @@ void Sandbox::registerEnterFromEventLoop() {
 bool Sandbox::notify(QObject *receiver, QEvent *e) {
 	if (QThread::currentThreadId() != _mainThreadId) {
 		return QApplication::notify(receiver, e);
+	}
+	if (e->type() == QEvent::ApplicationDeactivate
+		&& Test::KeepPopupsOnDeactivate()) {
+		return true;
 	}
 
 	const auto wrap = createEventNestingLevel();

@@ -7,40 +7,41 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/dialogs_row.h"
 
+#include "base/unixtime.h"
+#include "data/data_channel.h"
+#include "data/data_community.h"
+#include "data/data_folder.h"
+#include "data/data_forum.h"
+#include "data/data_peer_values.h"
+#include "data/data_session.h"
+#include "data/data_stories.h"
+#include "data/data_user.h"
+#include "dialogs/ui/dialogs_layout.h"
+#include "dialogs/ui/dialogs_video_userpic.h"
+#include "dialogs/dialogs_entry.h"
+#include "history/history.h"
+#include "history/history_item.h"
+#include "lang/lang_keys.h"
 #include "ui/chat/chat_theme.h" // CountAverageColor.
-#include "ui/color_contrast.h"
 #include "ui/effects/credits_graphics.h"
 #include "ui/effects/outline_segments.h"
 #include "ui/effects/ripple_animation.h"
-#include "ui/effects/ttl_icon.h"
 #include "ui/effects/round_checkbox.h"
+#include "ui/effects/ttl_icon.h"
 #include "ui/image/image_prepare.h"
 #include "ui/text/custom_emoji_text_badge.h"
 #include "ui/text/format_values.h"
 #include "ui/text/text_options.h"
 #include "ui/text/text_utilities.h"
+#include "ui/color_contrast.h"
 #include "ui/painter.h"
-#include "dialogs/dialogs_entry.h"
-#include "dialogs/ui/dialogs_video_userpic.h"
-#include "dialogs/ui/dialogs_layout.h"
-#include "data/data_channel.h"
-#include "data/data_community.h"
-#include "data/data_folder.h"
-#include "data/data_forum.h"
-#include "data/data_session.h"
-#include "data/data_stories.h"
-#include "data/data_peer_values.h"
-#include "data/data_user.h"
-#include "history/history.h"
-#include "history/history_item.h"
-#include "lang/lang_keys.h"
-#include "base/unixtime.h"
+
 #include "styles/style_dialogs.h"
 
 // AyuGram includes
-#include "ayu/ayu_settings.h"
-#include "ayu/features/filters/filters_controller.h"
-#include "ayu/ui/ayu_userpic.h"
+#include "white/white_settings.h"
+#include "white/features/filters/filters_controller.h"
+#include "white/ui/white_userpic.h"
 
 
 namespace Dialogs {
@@ -267,7 +268,7 @@ constexpr auto kBlurRadius = 24;
 } // namespace
 
 QRect CornerBadgeTTLRect(int photoSize) {
-	return AyuUserpic::OnlineBadgeRect(photoSize, st::dialogsTTLBadgeSize);
+	return WhiteUserpic::OnlineBadgeRect(photoSize, st::dialogsTTLBadgeSize);
 }
 
 QImage BlurredDarkenedPart(QImage image, QRect part) {
@@ -584,10 +585,10 @@ void Row::PaintCornerBadgeFrame(
 			}
 		}
 		if (peer && (peer->forum() || peer->monoforum())) {
-			const auto &settings = AyuSettings::getInstance();
+			const auto &settings = WhiteSettings::getInstance();
 			const auto singleRadius = settings.singleCornerRadius();
 			const auto radius = singleRadius
-				? AyuUserpic::ComputeRadiusF(context.st->photoSize)
+				? WhiteUserpic::ComputeRadiusF(context.st->photoSize)
 				: (context.st->photoSize * Ui::ForumUserpicRadiusMultiplier());
 			Ui::PaintOutlineSegments(q, outline, radius, segments);
 		} else {
@@ -706,7 +707,7 @@ void Row::PaintCornerBadgeFrame(
 	q.setBrush(data->active
 		? st::dialogsOnlineBadgeFgActive
 		: st::dialogsOnlineBadgeFg);
-	const auto badge = AyuUserpic::OnlineBadgeRect(photoSize, size, stroke);
+	const auto badge = WhiteUserpic::OnlineBadgeRect(photoSize, size, stroke);
 	q.drawEllipse(QRectF(badge).marginsRemoved({
 		shrink,
 		shrink,
@@ -751,7 +752,7 @@ void Row::paintUserpic(
 			hidden);
 	}
 
-	const auto &settings = AyuSettings::getInstance();
+	const auto &settings = WhiteSettings::getInstance();
 
 	const auto cornerBadgeShown = !_cornerBadgeUserpic
 		? _cornerBadgeShown
@@ -888,7 +889,7 @@ void Row::paintUserpic(
 		: st::dialogsBg;
 	const auto size = st::dialogsCallBadgeSize;
 	const auto stroke = st::dialogsOnlineBadgeStroke;
-	const auto badge = AyuUserpic::OnlineBadgeRect(
+	const auto badge = WhiteUserpic::OnlineBadgeRect(
 		context.st->photoSize,
 		size,
 		stroke);

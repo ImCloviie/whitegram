@@ -7,11 +7,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "media/audio/media_audio_capture.h"
 
+#include "base/timer.h"
+#include "ffmpeg/ffmpeg_utility.h"
 #include "media/audio/media_audio_capture_common.h"
 #include "media/audio/media_audio_ffmpeg_loader.h"
 #include "media/audio/media_audio_track.h"
-#include "ffmpeg/ffmpeg_utility.h"
-#include "base/timer.h"
+#include "white/features/live_transcribe/live_transcribe.h"
 
 #include <al.h>
 #include <alc.h>
@@ -647,6 +648,11 @@ void Instance::Inner::process() {
 		}
 		_captured.resize(news);
 		alcCaptureSamples(d->device, (ALCvoid *)(_captured.data() + s), samples);
+		// Whitegram: live transcription hears what the recorder hears.
+		WhiteFeatures::LiveTranscribe::Feed(
+			reinterpret_cast<const short*>(_captured.constData() + s),
+			samples,
+			kCaptureFrequency);
 		if (ErrorHappened(d->device)) {
 			fail();
 			return;

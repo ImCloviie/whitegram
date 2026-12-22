@@ -7,39 +7,40 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/notifications_manager_default.h"
 
-#include "platform/platform_notifications_manager.h"
-#include "platform/platform_specific.h"
-#include "core/application.h"
-#include "core/ui_integration.h"
+#include "base/platform/base_platform_last_input.h"
+#include "base/call_delayed.h"
+#include "base/qt_signal_producer.h"
 #include "chat_helpers/emoji_suggestions_widget.h"
 #include "chat_helpers/message_field.h"
+#include "core/application.h"
+#include "core/ui_integration.h"
+#include "data/stickers/data_custom_emoji.h"
+#include "data/data_forum_topic.h"
+#include "data/data_premium_limits.h"
+#include "data/data_saved_sublist.h"
+#include "data/data_session.h"
+#include "dialogs/ui/dialogs_layout.h"
+#include "history/view/history_view_item_preview.h"
+#include "history/history.h"
+#include "history/history_item.h"
 #include "lang/lang_keys.h"
-#include "base/qt_signal_producer.h"
-#include "ui/widgets/buttons.h"
-#include "ui/widgets/fields/input_field.h"
+#include "main/main_account.h"
+#include "main/main_session.h"
+#include "platform/platform_notifications_manager.h"
+#include "platform/platform_specific.h"
+#include "storage/file_download.h"
 #include "ui/platform/ui_platform_utility.h"
 #include "ui/text/text_options.h"
 #include "ui/text/text_utilities.h"
+#include "ui/widgets/fields/input_field.h"
+#include "ui/widgets/buttons.h"
 #include "ui/emoji_config.h"
 #include "ui/empty_userpic.h"
 #include "ui/painter.h"
 #include "ui/power_saving.h"
 #include "ui/ui_utility.h"
-#include "data/data_premium_limits.h"
-#include "data/data_saved_sublist.h"
-#include "data/data_session.h"
-#include "data/data_forum_topic.h"
-#include "data/stickers/data_custom_emoji.h"
-#include "dialogs/ui/dialogs_layout.h"
 #include "window/window_controller.h"
-#include "storage/file_download.h"
-#include "main/main_session.h"
-#include "main/main_account.h"
-#include "history/history.h"
-#include "history/history_item.h"
-#include "history/view/history_view_item_preview.h"
-#include "base/platform/base_platform_last_input.h"
-#include "base/call_delayed.h"
+
 #include "styles/style_dialogs.h"
 #include "styles/style_layers.h"
 #include "styles/style_window.h"
@@ -48,9 +49,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtGui/QScreen>
 
 // AyuGram includes
-#include "ayu/ayu_settings.h"
-#include "ayu/features/streamer_mode/streamer_mode.h"
-#include "ayu/utils/telegram_helpers.h"
+#include "white/white_settings.h"
+#include "white/features/streamer_mode/streamer_mode.h"
+#include "white/features/privacy_blur/privacy_blur.h"
+#include "white/utils/telegram_helpers.h"
 
 
 namespace Window {
@@ -710,6 +712,9 @@ Notification::Notification(
 , _close(this, st::notifyClose)
 , _reply(this, tr::lng_notification_reply(), st::defaultBoxButton) {
 	_reply->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
+	WhiteFeatures::PrivacyBlur::Watch(
+		this,
+		WhiteFeatures::PrivacyBlur::Part::Notifications);
 
 	Lang::Updated(
 	) | rpl::on_next([=] {
@@ -762,8 +767,8 @@ Notification::Notification(
 
 	show();
 
-	if (AyuFeatures::StreamerMode::isStreamerModeActive()) {
-		AyuFeatures::StreamerMode::hideWidgetWindow(this);
+	if (WhiteFeatures::StreamerMode::isStreamerModeActive()) {
+		WhiteFeatures::StreamerMode::hideWidgetWindow(this);
 	}
 }
 
@@ -1345,8 +1350,8 @@ HideAllButton::HideAllButton(
 
 	show();
 
-	if (AyuFeatures::StreamerMode::isStreamerModeActive()) {
-		AyuFeatures::StreamerMode::hideWidgetWindow(this);
+	if (WhiteFeatures::StreamerMode::isStreamerModeActive()) {
+		WhiteFeatures::StreamerMode::hideWidgetWindow(this);
 	}
 }
 

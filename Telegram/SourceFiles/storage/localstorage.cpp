@@ -7,30 +7,30 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "storage/localstorage.h"
 
-#include "storage/serialize_common.h"
-#include "storage/storage_account.h"
-#include "storage/details/storage_file_utilities.h"
-#include "storage/details/storage_settings_scheme.h"
-#include "data/data_session.h"
-#include "data/data_document.h"
-#include "data/data_document_media.h"
 #include "base/platform/base_platform_info.h"
 #include "base/random.h"
-#include "ui/power_saving.h"
-#include "core/update_checker.h"
-#include "core/file_location.h"
 #include "core/application.h"
 #include "core/core_settings.h"
+#include "core/file_location.h"
+#include "core/update_checker.h"
 #include "core/version.h"
+#include "data/data_document.h"
+#include "data/data_document_media.h"
+#include "data/data_session.h"
+#include "lang/lang_instance.h"
+#include "main/main_account.h"
+#include "main/main_domain.h"
+#include "main/main_session.h"
 #include "media/audio/media_audio.h"
 #include "mtproto/mtproto_config.h"
 #include "mtproto/mtproto_dc_options.h"
-#include "main/main_domain.h"
-#include "main/main_account.h"
-#include "main/main_session.h"
+#include "storage/details/storage_file_utilities.h"
+#include "storage/details/storage_settings_scheme.h"
+#include "storage/serialize_common.h"
+#include "storage/storage_account.h"
+#include "ui/power_saving.h"
 #include "window/themes/window_theme.h"
 #include "window/window_saved_windows.h"
-#include "lang/lang_instance.h"
 
 #include <QtCore/QDirIterator>
 #include <QtCore/QSaveFile>
@@ -40,7 +40,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #endif // Q_OS_WIN
 
 // AyuGram includes
-#include "ayu/ayu_settings.h"
+#include "white/white_settings.h"
 
 
 //extern "C" {
@@ -448,7 +448,7 @@ void writeSettings() {
 
 	if (!QDir().exists(_basePath)) QDir().mkpath(_basePath);
 
-    AyuSettings::save();
+    WhiteSettings::save();
 
 	// We dropped old test authorizations when migrated to multi auth.
 	//const auto name = cTestMode() ? u"settings_test"_q : u"settings"_q;
@@ -583,7 +583,7 @@ void writeAutoupdatePrefix(const QString &prefix) {
 			f.write(fixedPrefix.toUtf8());
 			f.close();
 		}
-		if (AyuSettings::getInstance().whitegramAutoUpdate()) {
+		if (WhiteSettings::getInstance().whitegramAutoUpdate()) {
 			Core::UpdateChecker checker;
 			checker.startForced();
 		}
@@ -632,13 +632,16 @@ bool readUpdateManifest(QByteArray *manifest, QByteArray *signature) {
 	if (Core::UpdaterDisabled()) {
 		return false;
 	}
-	QFile f(updateManifestFile());
-	if (!f.open(QIODevice::ReadOnly)) {
-		return false;
-	}
 	constexpr auto kSignatureSize = 64;
 	constexpr auto kMaxManifestSize = 256 * 1024;
-	const auto content = f.readAll();
+	const auto info = QFileInfo(updateManifestFile());
+	QFile f(info.filePath());
+	if (info.isSymLink()
+		|| !info.isFile()
+		|| !f.open(QIODevice::ReadOnly)) {
+		return false;
+	}
+	const auto content = f.read(kSignatureSize + kMaxManifestSize + 1);
 	if (content.size() <= kSignatureSize
 		|| content.size() > kSignatureSize + kMaxManifestSize) {
 		return false;

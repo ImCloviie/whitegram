@@ -8,40 +8,41 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/themes/window_themes_cloud_list.h"
 
 #include "base/call_delayed.h"
-#include "ui/emoji_config.h"
-#include "window/themes/window_themes_embedded.h"
-#include "window/themes/window_theme_editor_box.h"
-#include "window/themes/window_themes_chat.h"
-#include "window/themes/window_theme.h"
-#include "window/window_session_controller.h"
-#include "window/window_controller.h"
+#include "core/application.h"
 #include "data/data_cloud_themes.h"
-#include "data/data_file_origin.h"
 #include "data/data_document.h"
 #include "data/data_document_media.h"
+#include "data/data_file_origin.h"
 #include "data/data_session.h"
-#include "ui/chat/chat_theme.h"
-#include "ui/image/image_prepare.h"
-#include "ui/rect.h"
-#include "ui/widgets/popup_menu.h"
-#include "ui/toast/toast.h"
-#include "ui/style/style_palette_colorizer.h"
-#include "ui/boxes/confirm_box.h"
-#include "ui/painter.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
-#include "core/application.h"
-#include "styles/style_settings.h"
-#include "styles/style_window.h"
+#include "ui/boxes/confirm_box.h"
+#include "ui/chat/chat_theme.h"
+#include "ui/image/image_prepare.h"
+#include "ui/style/style_palette_colorizer.h"
+#include "ui/toast/toast.h"
+#include "ui/widgets/popup_menu.h"
+#include "ui/emoji_config.h"
+#include "ui/painter.h"
+#include "ui/rect.h"
+#include "window/themes/window_theme.h"
+#include "window/themes/window_theme_editor_box.h"
+#include "window/themes/window_themes_chat.h"
+#include "window/themes/window_themes_embedded.h"
+#include "window/window_controller.h"
+#include "window/window_session_controller.h"
+
 #include "styles/style_boxes.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_menu_icons.h"
+#include "styles/style_settings.h"
+#include "styles/style_window.h"
 
 #include <QtGui/QGuiApplication>
 #include <QtGui/QClipboard>
 
 // AyuGram includes
-#include "ayu/features/message_shot/message_shot.h"
+#include "white/features/message_shot/message_shot.h"
 
 
 namespace Window {
@@ -487,7 +488,7 @@ rpl::producer<bool> CloudList::allShown() const {
 
 void CloudList::setup() {
 	_group->setChangedCallback([=](int selected) {
-		if (AyuFeatures::MessageShot::isChoosingTheme()) {
+		if (WhiteFeatures::MessageShot::isChoosingTheme()) {
 			return;
 		}
 
@@ -502,8 +503,8 @@ void CloudList::setup() {
 		_group->setValue(groupValueForId(appliedElementId()));
 	});
 
-	if (AyuFeatures::MessageShot::isChoosingTheme()) {
-		AyuFeatures::MessageShot::resetCustomSelectedEvents() | rpl::on_next([=] {
+	if (WhiteFeatures::MessageShot::isChoosingTheme()) {
+		WhiteFeatures::MessageShot::resetCustomSelectedEvents() | rpl::on_next([=] {
 			_group->setValue(-1);
 		}, _outer->lifetime());
 	}
@@ -588,8 +589,8 @@ bool CloudList::applyChangesFrom(std::vector<Data::CloudTheme> &&list) {
 	}
 	_group->setValue(groupValueForId(appliedElementId()));
 
-	if (AyuFeatures::MessageShot::isChoosingTheme()) {
-		if (const auto selected = AyuFeatures::MessageShot::getSelectedFromCustom()) {
+	if (WhiteFeatures::MessageShot::isChoosingTheme()) {
+		if (const auto selected = WhiteFeatures::MessageShot::getSelectedFromCustom()) {
 			_group->setValue(groupValueForId(selected.value().id));
 		}
 	}
@@ -679,9 +680,9 @@ void CloudList::insert(int index, const Data::CloudTheme &theme) {
 		}
 		const auto &cloud = i->theme;
 
-		if (AyuFeatures::MessageShot::isChoosingTheme()) {
-			AyuFeatures::MessageShot::setTheme(cloud);
-			AyuFeatures::MessageShot::setCustomSelected(cloud);
+		if (WhiteFeatures::MessageShot::isChoosingTheme()) {
+			WhiteFeatures::MessageShot::setTheme(cloud);
+			WhiteFeatures::MessageShot::setCustomSelected(cloud);
 			_group->setValue(groupValueForId(cloud.id));
 			return;
 		}

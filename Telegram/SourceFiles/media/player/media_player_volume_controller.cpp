@@ -7,18 +7,20 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "media/player/media_player_volume_controller.h"
 
+#include "core/application.h"
+#include "core/core_settings.h"
+#include "main/main_session.h"
+#include "mainwindow.h"
 #include "media/audio/media_audio.h"
 #include "media/player/media_player_dropdown.h"
 #include "ui/widgets/buttons.h"
-#include "ui/widgets/shadow.h"
 #include "ui/widgets/continuous_sliders.h"
-#include "ui/ui_utility.h"
+#include "ui/widgets/shadow.h"
 #include "ui/cached_round_corners.h"
-#include "mainwindow.h"
-#include "main/main_session.h"
+#include "ui/ui_utility.h"
+#include "white/features/music/voice_volume.h"
 #include "window/window_session_controller.h"
-#include "core/application.h"
-#include "core/core_settings.h"
+
 #include "styles/style_media_player.h"
 
 #include <QtGui/QGuiApplication>
@@ -27,7 +29,8 @@ namespace Media::Player {
 
 VolumeController::VolumeController(
 	QWidget *parent,
-	not_null<Window::SessionController*> controller)
+	not_null<Window::SessionController*> controller,
+	rpl::producer<AudioMsgId::Type> type)
 : RpWidget(parent)
 , _slider(this, st::mediaPlayerPanelPlayback) {
 	_slider->setMoveByWheel(true);
@@ -36,18 +39,23 @@ VolumeController::VolumeController(
 	});
 	_slider->setChangeFinishedCallback([=](float64 volume) {
 		if (volume > 0) {
-			Core::App().settings().setRememberedSongVolume(volume);
+			Whitegram::Music::RememberPlayerVolume(_type, volume);
 		}
 		applyVolumeChange(volume);
 		Core::App().saveSettingsDelayed();
 	});
-	Core::App().settings().songVolumeChanges(
-	) | rpl::on_next([=](float64 volume) {
+	Whitegram::Music::PlayerVolumeChanges(
+	) | rpl::on_next([=] {
 		if (!_slider->isChanging()) {
-			_slider->setValue(volume);
+			_slider->setValue(Whitegram::Music::PlayerVolume(_type));
 		}
 	}, lifetime());
-	setVolume(Core::App().settings().songVolume());
+	std::move(
+		type
+	) | rpl::on_next([=](AudioMsgId::Type type) {
+		_type = type;
+		setVolume(Whitegram::Music::PlayerVolume(type));
+	}, lifetime());
 
 	resize(st::mediaPlayerPanelVolumeWidth, 2 * st::mediaPlayerPanelPlaybackPadding + st::mediaPlayerPanelPlayback.width);
 }
@@ -69,25 +77,24 @@ void VolumeController::resizeEvent(QResizeEvent *e) {
 void VolumeController::setVolume(float64 volume) {
 	_slider->setValue(volume);
 	if (volume > 0) {
-		Core::App().settings().setRememberedSongVolume(volume);
+		Whitegram::Music::RememberPlayerVolume(_type, volume);
 	}
 	applyVolumeChange(volume);
 }
 
 void VolumeController::applyVolumeChange(float64 volume) {
-	if (volume != Core::App().settings().songVolume()) {
-		mixer()->setSongVolume(volume);
-		Core::App().settings().setSongVolume(volume);
-	}
+	Whitegram::Music::SetPlayerVolume(_type, volume);
 }
 
 void PrepareVolumeDropdown(
 		not_null<Dropdown*> dropdown,
 		not_null<Window::SessionController*> controller,
+		rpl::producer<AudioMsgId::Type> type,
 		rpl::producer<not_null<QWheelEvent*>> outerWheelEvents) {
 	const auto volume = Ui::CreateChild<VolumeController>(
 		dropdown.get(),
-		controller);
+		controller,
+		std::move(type));
 	volume->show();
 	volume->setIsVertical(true);
 

@@ -1,0 +1,239 @@
+# Whitegram changelog publisher.
+#
+# Takes posts from a local queue folder and publishes them to one fixed
+# channel ("whitegram testing") from your account. Every post is shown in
+# full first and is sent only after you press «Опубликовать». There is no
+# auto-send mode.
+#
+# Queue: %APPDATA%\Whitegram\changelog_queue\
+#   one UTF-8 .txt file = one post, oldest first;
+#   published files move to sent\, cancelled and invalid ones to rejected\.
+#   Write a post as .tmp and rename it to .txt when it is complete.
+#
+# /changelog - show the waiting post again (after Esc or a failed send).
+
+__id__ = "changelog_publisher"
+__name__ = "Публикация нововведений"
+__version__ = "1.0.0"
+__author__ = "Whitegram"
+__description__ = "Публикует посты из очереди в канал «whitegram testing» только после вашего подтверждения каждого поста."
+__permissions__ = ["messages.send", "ui", "files"]
+
+import datetime
+import os
+import time
+
+from whitegram import BasePlugin
+
+# Bot API id -1003919346905; the plugin engine addresses channels as -<bare id>.
+TARGET_BARE_ID = "3919346905"
+TARGET_DIALOG = -int(TARGET_BARE_ID)
+TARGET_TITLE = "whitegram testing"
+
+QUEUE_DIR = os.path.join(
+    os.environ.get("APPDATA") or os.path.expanduser("~"),
+    "Whitegram",
+    "changelog_queue")
+
+POLL_MS = 15000
+# A file younger than this may still be being written.
+SETTLE_SECONDS = 3
+# A dialog closed with Esc gives no answer: ask again after this long.
+REASK_SECONDS = 15 * 60
+# Telegram counts the message length in UTF-16 code units.
+MAX_UTF16 = 4096
+MAX_FILE_BYTES = 64 * 1024
+
+PUBLISH = 0
+CANCEL = 1
+
+
+class InvalidPost(Exception):
+    pass
+
+
+def utf16_length(text):
+    return len(text.encode("utf-16-le")) // 2
+
+
+def read_post(path):
+    """Return the post text; raises InvalidPost or OSError."""
+    if os.path.getsize(path) > MAX_FILE_BYTES:
+        raise InvalidPost("file is larger than 64 KB")
+    with open(path, "rb") as f:
+        raw = f.read(MAX_FILE_BYTES + 1)
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise InvalidPost("file is not UTF-8")
+    text = text.replace("\r\n", "\n").strip()
+    if not text:
+        raise InvalidPost("file is empty")
+    if utf16_length(text) > MAX_UTF16:
+        raise InvalidPost(f"post is longer than {MAX_UTF16} characters")
+    return text
+
+
+def is_target(info):
+    """The resolved peer is the loaded "whitegram testing" channel."""
+    return (isinstance(info, dict)
+            and info.get("type") == "channel"
+            and str(info.get("bare_id", "")) == TARGET_BARE_ID
+            and bool(info.get("name")))
+
+
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self._alive = True
+        self._pending = None
+        self._pending_since = 0.0
+        # Failed this session: shown again only after /changelog.
+        self._skipped = set()
+        for sub in ("sent", "rejected"):
+            os.makedirs(os.path.join(QUEUE_DIR, sub), exist_ok=True)
+        self.register_command("changelog", self._command)
+        self.log(f"queue folder: {QUEUE_DIR}")
+        self.run_later(self._tick, 2000)
+
+    def on_plugin_unload(self):
+        self._alive = False
+
+    # Queue.
+
+    def _path(self, *parts):
+        return os.path.join(QUEUE_DIR, *parts)
+
+    def _next_file(self):
+        try:
+            names = os.listdir(QUEUE_DIR)
+        except OSError:
+            return None
+        now = time.time()
+        ready = []
+        for name in names:
+            path = self._path(name)
+            if (not name.lower().endswith(".txt")
+                    or name in self._skipped
+                    or os.path.islink(path)
+                    or not os.path.isfile(path)):
+                continue
+            mtime = os.path.getmtime(path)
+            if now - mtime >= SETTLE_SECONDS:
+                ready.append((mtime, name))
+        return min(ready)[1] if ready else None
+
+    def _move(self, name, sub, prefix=""):
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        target = self._path(sub, f"{stamp}_{prefix}{name}")
+        try:
+            # rename, not replace: it fails instead of overwriting anything.
+            os.rename(self._path(name), target)
+        except OSError as e:
+            self.log(f"cannot move {name} to {sub}: {e}")
+            return None
+        return target
+
+    def _fail(self, name, reason):
+        self._skipped.add(name)
+        self.log(f"{name} not published: {reason}")
+        self.toast(f"Пост {name} не опубликован: {reason}. "
+                   "Файл остался в очереди, /changelog — показать снова.")
+
+    # Polling.
+
+    def _tick(self):
+        if not self._alive:
+            return
+        try:
+            self._poll()
+        finally:
+            self.run_later(self._tick, POLL_MS)
+
+    def _poll(self):
+        if self._pending is not None:
+            waiting = os.path.isfile(self._path(self._pending))
+            if waiting and time.time() - self._pending_since < REASK_SECONDS:
+                return
+            self._pending = None
+        name = self._next_file()
+        if name is not None:
+            self._ask(name)
+
+    def _command(self, ctx):
+        self._skipped.clear()
+        self._pending = None
+        name = self._next_file()
+        if name is None:
+            self.toast("Очередь нововведений пуста.")
+        else:
+            self._ask(name)
+
+    # Confirmation.
+
+    def _ask(self, name):
+        try:
+            text = read_post(self._path(name))
+        except InvalidPost as e:
+            self.log(f"{name} rejected: {e}")
+            self.toast(f"Пост {name} отклонён: {e}.")
+            if not self._move(name, "rejected", "invalid_"):
+                self._skipped.add(name)
+            return
+        except OSError as e:
+            self._fail(name, f"не удалось прочитать файл ({e})")
+            return
+        info = self.peer_info(TARGET_DIALOG)
+        title = info.get("name") if is_target(info) else TARGET_TITLE
+        self._pending = name
+        self._pending_since = time.time()
+        self.show_alert(
+            f"Опубликовать в «{title}»?",
+            text,
+            ("Опубликовать", "Отмена"),
+            lambda which: self._answer(name, text, which))
+
+    def _answer(self, name, shown, which):
+        if self._pending == name:
+            self._pending = None
+        if not self._alive:
+            self.log(f"{name}: answer ignored, the plugin is off")
+            return
+        if which == CANCEL:
+            if self._move(name, "rejected"):
+                self.log(f"{name} cancelled")
+                self.toast("Пост отменён.")
+            else:
+                self._skipped.add(name)
+        elif which == PUBLISH:
+            self._publish(name, shown)
+
+    def _publish(self, name, shown):
+        try:
+            current = read_post(self._path(name))
+        except (InvalidPost, OSError):
+            current = None
+        if current != shown:
+            # Another dialog already handled it, or the file was rewritten.
+            self.log(f"{name}: changed or already handled, not sent")
+            self.toast("Файл изменился или уже обработан — пост не отправлен.")
+            return
+        info = self.peer_info(TARGET_DIALOG)
+        if not is_target(info):
+            self._fail(name, f"канал «{TARGET_TITLE}» не найден в этом аккаунте")
+            return
+        # Claimed before sending: a second dialog for it cannot send it again.
+        sent = self._move(name, "sent")
+        if sent is None:
+            self._fail(name, "не удалось перенести файл в sent")
+            return
+        try:
+            self.send_message(shown, TARGET_DIALOG)
+        except Exception as e:
+            try:
+                os.rename(sent, self._path(name))
+            except OSError:
+                pass
+            self._fail(name, f"ошибка отправки ({e})")
+            return
+        self.log(f"{name} published to {TARGET_DIALOG}")
+        self.toast(f"Опубликовано в «{info.get('name')}».")

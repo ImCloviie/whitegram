@@ -9,8 +9,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "base/platform/base_platform_info.h"
 #include "base/event_filter.h"
-#include "data/data_user.h"
 #include "data/data_peer_values.h"
+#include "data/data_user.h"
 #include "history/history_item_components.h"
 #include "main/main_session.h"
 #include "ui/chat/chat_style.h"
@@ -26,6 +26,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/section_widget.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+
 #include "styles/style_chat.h"
 #include "styles/style_chat_style.h"
 
@@ -33,8 +34,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtGui/QScreen>
 
 // AyuGram includes
-#include "ayu/ayu_settings.h"
-#include "ayu/ui/ayu_userpic.h"
+#include "white/white_settings.h"
+#include "white/ui/white_userpic.h"
 #include "ui/chat/chat_style_radius.h"
 
 
@@ -707,7 +708,7 @@ void Preview::paintReply(Painter &p, QRect clip) {
 			outline,
 			_replyRect.height());
 		p.drawRoundedRect(_replyRect, radius, radius);
-		if (!AyuSettings::getInstance().simpleQuotesAndReplies()) {
+		if (!WhiteSettings::getInstance().simpleQuotesAndReplies()) {
 			p.setOpacity(Ui::kDefaultBgOpacity);
 			p.setClipRect(
 				_replyRect.x() + outline,
@@ -758,10 +759,10 @@ void Preview::validateUserpicCache() {
 		_userpic.size() * _ratio,
 		Qt::IgnoreAspectRatio,
 		Qt::SmoothTransformation);
-	if (AyuUserpic::IsCircle()) {
+	if (WhiteUserpic::IsCircle()) {
 		_userpicImage = Images::Circle(std::move(scaled));
 	} else {
-		const auto r = AyuUserpic::ComputeRadius(
+		const auto r = WhiteUserpic::ComputeRadius(
 			std::min(scaled.width(), scaled.height()));
 		_userpicImage = Images::Round(
 			std::move(scaled),

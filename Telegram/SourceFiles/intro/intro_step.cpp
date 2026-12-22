@@ -7,40 +7,41 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "intro/intro_step.h"
 
-#include "intro/intro_widget.h"
+#include "api/api_peer_photo.h"
+#include "apiwrap.h"
+#include "boxes/abstract_box.h"
+#include "core/application.h"
+#include "core/core_settings.h"
+#include "data/data_auto_download.h"
+#include "data/data_chat_filters.h"
+#include "data/data_session.h"
+#include "data/data_user.h"
 #include "intro/intro_signup.h"
-#include "storage/localstorage.h"
-#include "storage/storage_account.h"
-#include "lang/lang_keys.h"
-#include "lang/lang_instance.h"
+#include "intro/intro_widget.h"
 #include "lang/lang_cloud_manager.h"
+#include "lang/lang_instance.h"
+#include "lang/lang_keys.h"
 #include "main/main_account.h"
 #include "main/main_app_config.h"
 #include "main/main_domain.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
-#include "boxes/abstract_box.h"
-#include "core/application.h"
-#include "core/core_settings.h"
-#include "apiwrap.h"
-#include "api/api_peer_photo.h"
 #include "mainwindow.h"
+#include "storage/localstorage.h"
+#include "storage/storage_account.h"
 #include "ui/boxes/confirm_box.h"
+#include "ui/effects/slide_animation.h"
 #include "ui/text/text_utilities.h"
 #include "ui/widgets/labels.h"
 #include "ui/wrap/fade_wrap.h"
-#include "ui/effects/slide_animation.h"
 #include "ui/ui_utility.h"
-#include "data/data_user.h"
-#include "data/data_auto_download.h"
-#include "data/data_session.h"
-#include "data/data_chat_filters.h"
 #include "window/window_controller.h"
+
 #include "styles/style_intro.h"
 #include "styles/style_window.h"
 
 // AyuGram includes
-#include "ayu/ui/ayu_logo.h"
+#include "white/ui/white_logo.h"
 
 
 namespace Intro {
@@ -479,8 +480,8 @@ void Step::paintCover(QPainter &p, int top) {
 		planeLeft += deltaLeft;
 	//	planeTop += top;
 	}
-	const auto ayuGramIcon = Ui::PixmapFromImage(AyuAssets::currentAppLogo());
-	QIcon(ayuGramIcon).paint(&p, QRect(planeLeft + (st::introCoverIcon.width() - ayuGramIcon.width()) / 2, planeTop - 16, ayuGramIcon.width(), st::introCoverIcon.height()));
+	const auto whiteGramIcon = Ui::PixmapFromImage(WhiteAssets::currentAppLogo());
+	QIcon(whiteGramIcon).paint(&p, QRect(planeLeft + (st::introCoverIcon.width() - whiteGramIcon.width()) / 2, planeTop - 16, whiteGramIcon.width(), st::introCoverIcon.height()));
 }
 
 int Step::contentLeft() const {

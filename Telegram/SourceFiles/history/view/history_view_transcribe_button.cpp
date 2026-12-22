@@ -7,25 +7,27 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_transcribe_button.h"
 
+#include "api/api_transcribes.h"
+#include "apiwrap.h"
 #include "base/unixtime.h"
 #include "boxes/premium_preview_box.h"
 #include "core/click_handler_types.h" // ClickHandlerContext
-#include "history/history.h"
-#include "history/history_item.h"
 #include "data/data_document.h"
 #include "data/data_session.h"
-#include "main/main_session.h"
+#include "history/history.h"
+#include "history/history_item.h"
 #include "lang/lang_keys.h"
+#include "main/main_session.h"
 #include "settings/sections/settings_premium.h"
 #include "ui/chat/chat_style.h"
 #include "ui/effects/radial_animation.h"
 #include "ui/effects/ripple_animation.h"
 #include "ui/painter.h"
 #include "ui/rect.h"
-#include "api/api_transcribes.h"
-#include "apiwrap.h"
-#include "styles/style_chat.h"
+#include "white/features/voice_transcribe/voice_transcribe.h"
 #include "window/window_session_controller.h"
+
+#include "styles/style_chat.h"
 
 namespace HistoryView {
 namespace {
@@ -331,7 +333,8 @@ void TranscribeButton::paint(
 
 bool TranscribeButton::hasLock() const {
 	const auto session = &_item->history()->session();
-	if (session->premium()) {
+	if (session->premium()
+		|| (!_summarize && WhiteFeatures::VoiceTranscribe::Local())) {
 		return false;
 	}
 	const auto transcribes = &session->api().transcribes();
@@ -383,6 +386,9 @@ ClickHandlerPtr TranscribeButton::link() {
 			return summarize
 				? transcribes.toggleSummary(item)
 				: transcribes.toggle(item);
+		} else if (!summarize
+			&& WhiteFeatures::VoiceTranscribe::Local()) {
+			return session->api().transcribes().toggle(item);
 		}
 		const auto my = context.other.value<ClickHandlerContext>();
 		if (hasLock()) {

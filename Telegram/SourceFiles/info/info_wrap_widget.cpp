@@ -7,65 +7,66 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "info/info_wrap_widget.h"
 
-#include "info/profile/info_profile_widget.h"
-#include "info/profile/info_profile_values.h"
+#include "boxes/keys_legend.h"
+#include "boxes/peer_list_box.h"
+#include "calls/calls_instance.h"
+#include "core/application.h"
+#include "core/shortcuts.h"
+#include "data/data_changes.h"
+#include "data/data_download_manager.h"
+#include "data/data_forum_topic.h"
+#include "data/data_saved_sublist.h"
+#include "data/data_session.h"
+#include "data/data_user.h"
 #include "info/media/info_media_widget.h"
+#include "info/profile/info_profile_values.h"
+#include "info/profile/info_profile_widget.h"
 #include "info/stories/info_stories_widget.h"
 #include "info/info_content_widget.h"
 #include "info/info_controller.h"
 #include "info/info_memento.h"
 #include "info/info_top_bar.h"
+#include "lang/lang_keys.h"
+#include "lang/lang_numbers_animation.h"
+#include "main/main_session.h"
+#include "mainwidget.h"
+#include "menu/menu_send.h"
+#include "mtproto/mtproto_config.h"
 #include "settings/cloud_password/settings_cloud_password_email_confirm.h"
-#include "boxes/keys_legend.h"
 #include "settings/sections/settings_chat.h"
 #include "settings/sections/settings_information.h"
 #include "settings/sections/settings_main.h"
 #include "settings/sections/settings_premium.h"
 #include "settings/sections/settings_shortcuts.h"
 #include "settings/settings_search.h"
+#include "ui/boxes/confirm_box.h"
+#include "ui/boxes/peer_qr_box.h"
 #include "ui/effects/ripple_animation.h" // MaskByDrawer.
 #include "ui/widgets/menu/menu_add_action_callback.h"
 #include "ui/widgets/menu/menu_add_action_callback_factory.h"
 #include "ui/widgets/menu/menu_item_base.h"
-#include "ui/widgets/discrete_sliders.h"
 #include "ui/widgets/buttons.h"
-#include "ui/widgets/shadow.h"
+#include "ui/widgets/discrete_sliders.h"
 #include "ui/widgets/popup_menu.h"
+#include "ui/widgets/shadow.h"
 #include "ui/wrap/fade_wrap.h"
 #include "ui/search_field_controller.h"
 #include "ui/ui_utility.h"
-#include "core/application.h"
-#include "calls/calls_instance.h"
-#include "core/shortcuts.h"
 #include "window/window_session_controller.h"
 #include "window/window_slide_animation.h"
-#include "boxes/peer_list_box.h"
-#include "ui/boxes/confirm_box.h"
-#include "ui/boxes/peer_qr_box.h"
-#include "main/main_session.h"
-#include "mtproto/mtproto_config.h"
-#include "data/data_download_manager.h"
-#include "data/data_session.h"
-#include "data/data_changes.h"
-#include "data/data_user.h"
-#include "data/data_forum_topic.h"
-#include "data/data_saved_sublist.h"
-#include "mainwidget.h"
-#include "lang/lang_keys.h"
-#include "lang/lang_numbers_animation.h"
-#include "menu/menu_send.h"
+
 #include "styles/style_chat.h" // popupMenuExpandedSeparator
 #include "styles/style_info.h"
 #include "styles/style_layers.h"
 
 // AyuGram includes
-#include "ayu/ayu_settings.h"
-#include "ayu/features/filters/filters_cache_controller.h"
-#include "ayu/ui/settings/filters/edit_filter.h"
-#include "ayu/ui/settings/filters/settings_filters_list.h"
-#include "ayu/utils/telegram_helpers.h"
+#include "white/white_settings.h"
+#include "white/features/filters/filters_cache_controller.h"
+#include "white/ui/settings/filters/edit_filter.h"
+#include "white/ui/settings/filters/settings_filters_list.h"
+#include "white/utils/telegram_helpers.h"
 #include "inline_bots/bot_attach_web_view.h"
-#include "styles/style_ayu_settings.h"
+#include "styles/style_white_settings.h"
 #include "window/window_peer_menu.h"
 
 
@@ -568,7 +569,7 @@ void WrapWidget::setupTopBarMenuToggle() {
 					Ui::DefaultShowFillPeerQrBoxCallback(show, self);
 				});
 			}
-		} else if (section.settingsType() == ::Settings::AyuFiltersList::Id()) {
+		} else if (section.settingsType() == ::Settings::WhiteFiltersList::Id()) {
 			const auto controller = _controller->parentController();
 			const auto &st = st::filtersAddIcon;
 			const auto button = _topBar->addButton(base::make_unique_q<Ui::IconButton>(_topBar, st));
@@ -588,10 +589,10 @@ void WrapWidget::setupTopBarMenuToggle() {
 							const auto peer = thread->peer();
 							const auto realId = getDialogIdFromPeer(peer);
 
-							AyuSettings::getInstance().addShadowBan(realId);
+							WhiteSettings::getInstance().addShadowBan(realId);
 							return true;
 						},
-						tr::ayu_FiltersMenuSelectChat(),
+						tr::white_FiltersMenuSelectChat(),
 						nullptr,
 						types
 					);
@@ -612,22 +613,11 @@ void WrapWidget::setupTopBarMenuToggle() {
 				{
 					// open new
 					controller->showExclude = false;
-					controller->showSettings(::Settings::AyuFiltersList::Id());
+					controller->showSettings(::Settings::WhiteFiltersList::Id());
 				});
 			}
 		}
 		setupShortcuts();
-	} else if (key.storiesPeer()
-		&& key.storiesPeer()->isSelf()
-		&& key.storiesAlbumId() != Stories::ArchiveId()) {
-		const auto &st = (wrap() == Wrap::Layer)
-			? st::infoLayerTopBarEdit
-			: st::infoTopBarEdit;
-		const auto button = _topBar->addButton(
-			base::make_unique_q<Ui::IconButton>(_topBar, st));
-		button->addClickHandler([=] {
-			_controller->showSettings(::Settings::InformationId());
-		});
 	} else if (section.type() == Section::Type::Media) {
 		addTopBarMenuButton();
 	} else if (section.type() == Section::Type::Downloads) {

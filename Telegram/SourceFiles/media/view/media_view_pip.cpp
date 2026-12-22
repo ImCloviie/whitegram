@@ -7,46 +7,47 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "media/view/media_view_pip.h"
 
-#include "media/streaming/media_streaming_player.h"
-#include "media/streaming/media_streaming_document.h"
-#include "media/streaming/media_streaming_utility.h"
-#include "media/view/media_view_playback_progress.h"
-#include "media/view/media_view_pip_opengl.h"
-#include "media/view/media_view_pip_raster.h"
-#include "media/view/media_view_pip_rhi.h"
-#include "media/audio/media_audio.h"
+#include "base/platform/base_platform_info.h"
+#include "base/power_save_blocker.h"
+#include "core/application.h"
 #include "data/data_document.h"
 #include "data/data_document_media.h"
 #include "data/data_file_origin.h"
-#include "data/data_session.h"
 #include "data/data_media_rotation.h"
+#include "data/data_session.h"
 #include "main/main_account.h"
 #include "main/main_session.h"
-#include "core/application.h"
-#include "base/platform/base_platform_info.h"
-#include "base/power_save_blocker.h"
+#include "media/audio/media_audio.h"
+#include "media/streaming/media_streaming_document.h"
+#include "media/streaming/media_streaming_player.h"
+#include "media/streaming/media_streaming_utility.h"
+#include "media/view/media_view_pip_opengl.h"
+#include "media/view/media_view_pip_raster.h"
+#include "media/view/media_view_pip_rhi.h"
+#include "media/view/media_view_playback_progress.h"
+#include "ui/gl/gl_detection.h"
+#include "ui/gl/gl_surface.h"
 #include "ui/platform/ui_platform_utility.h"
 #include "ui/platform/ui_platform_window_title.h"
-#include "ui/widgets/buttons.h"
-#include "ui/wrap/fade_wrap.h"
-#include "ui/widgets/shadow.h"
 #include "ui/text/format_values.h"
-#include "ui/gl/gl_surface.h"
-#include "ui/gl/gl_detection.h"
+#include "ui/widgets/buttons.h"
+#include "ui/widgets/shadow.h"
+#include "ui/wrap/fade_wrap.h"
 #include "ui/painter.h"
 #include "ui/ui_utility.h"
 #include "window/window_controller.h"
+
+#include "styles/style_media_view.h"
 #include "styles/style_widgets.h"
 #include "styles/style_window.h"
-#include "styles/style_media_view.h"
 
 #include <QtGui/QWindow>
 #include <QtGui/QScreen>
 #include <QtWidgets/QApplication>
 
 // AyuGram includes
-#include "ayu/ayu_settings.h"
-#include "ayu/features/streamer_mode/streamer_mode.h"
+#include "white/white_settings.h"
+#include "white/features/streamer_mode/streamer_mode.h"
 
 
 namespace Media {
@@ -989,10 +990,10 @@ void Pip::setupPanel() {
 	_panel.setPosition(Deserialize(_delegate->pipLoadGeometry()));
 	_panel.widget()->show();
 
-	if (AyuFeatures::StreamerMode::isStreamerModeActive()) {
-		AyuFeatures::StreamerMode::hideWidgetWindow(_panel.widget());
+	if (WhiteFeatures::StreamerMode::isStreamerModeActive()) {
+		WhiteFeatures::StreamerMode::hideWidgetWindow(_panel.widget());
 	} else {
-		AyuFeatures::StreamerMode::showWidgetWindow(_panel.widget());
+		WhiteFeatures::StreamerMode::showWidgetWindow(_panel.widget());
 	}
 
 	_panel.saveGeometryRequests(

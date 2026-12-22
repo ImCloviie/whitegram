@@ -7,53 +7,54 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/controls/userpic_button.h"
 
-#include "apiwrap.h"
 #include "api/api_peer_photo.h"
-#include "ui/effects/upload_progress_overlay.h"
+#include "api/api_peer_photo.h"
 #include "api/api_user_privacy.h"
+#include "apiwrap.h"
+#include "apiwrap.h"
 #include "base/call_delayed.h"
-#include "boxes/edit_privacy_box.h"
 #include "boxes/peers/edit_peer_info_box.h" // EditPeerInfoBox::Available.
-#include "ui/boxes/confirm_box.h"
-#include "ui/effects/ripple_animation.h"
-#include "ui/empty_userpic.h"
-#include "data/data_photo.h"
-#include "data/data_session.h"
-#include "data/data_changes.h"
-#include "data/data_user.h"
-#include "data/data_histories.h"
-#include "data/data_streaming.h"
-#include "data/data_file_origin.h"
-#include "data/data_photo_media.h"
-#include "history/history.h"
+#include "boxes/edit_privacy_box.h"
 #include "calls/calls_instance.h"
 #include "core/application.h"
+#include "data/data_changes.h"
+#include "data/data_file_origin.h"
+#include "data/data_histories.h"
+#include "data/data_photo.h"
+#include "data/data_photo_media.h"
+#include "data/data_session.h"
+#include "data/data_streaming.h"
+#include "data/data_user.h"
+#include "editor/video/video_editor_layer.h"
+#include "editor/photo_editor_common.h"
+#include "editor/photo_editor_layer_widget.h"
+#include "history/history.h"
+#include "info/userpic/info_userpic_emoji_builder_common.h"
+#include "info/userpic/info_userpic_emoji_builder_menu_item.h"
+#include "lang/lang_keys.h"
+#include "main/main_session.h"
+#include "media/streaming/media_streaming_document.h"
+#include "media/streaming/media_streaming_instance.h"
+#include "media/streaming/media_streaming_player.h"
+#include "settings/sections/settings_calls.h" // AddCameraSubsection.
+#include "settings/settings_privacy_controllers.h"
+#include "ui/boxes/confirm_box.h"
 #include "ui/effects/premium_graphics.h"
+#include "ui/effects/ripple_animation.h"
+#include "ui/effects/upload_progress_overlay.h"
 #include "ui/layers/generic_box.h"
 #include "ui/text/text_utilities.h"
 #include "ui/widgets/menu/menu_action.h"
+#include "ui/widgets/popup_menu.h"
+#include "ui/empty_userpic.h"
 #include "ui/painter.h"
 #include "ui/rect.h"
 #include "ui/ui_utility.h"
-#include "editor/photo_editor_common.h"
-#include "editor/photo_editor_layer_widget.h"
-#include "editor/video/video_editor_layer.h"
-#include "info/userpic/info_userpic_emoji_builder_common.h"
-#include "info/userpic/info_userpic_emoji_builder_menu_item.h"
-#include "media/streaming/media_streaming_instance.h"
-#include "media/streaming/media_streaming_player.h"
-#include "media/streaming/media_streaming_document.h"
-#include "settings/sections/settings_calls.h" // AddCameraSubsection.
-#include "settings/settings_privacy_controllers.h"
 #include "webrtc/webrtc_environment.h"
 #include "webrtc/webrtc_video_track.h"
-#include "ui/widgets/popup_menu.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
-#include "lang/lang_keys.h"
-#include "main/main_session.h"
-#include "apiwrap.h"
-#include "api/api_peer_photo.h"
+
 #include "styles/style_chat.h"
 #include "styles/style_menu_icons.h"
 #include "styles/style_userpic_button.h"
@@ -62,7 +63,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtGui/QGuiApplication>
 
 // AyuGram includes
-#include "ayu/ui/ayu_userpic.h"
+#include "white/ui/white_userpic.h"
 
 
 namespace Ui {
@@ -152,7 +153,7 @@ void SetupSubButtonBackground(
 		auto hq = PainterHighQualityEnabler(p);
 		p.setBrush(st::boxBg);
 		p.setPen(Qt::NoPen);
-		AyuUserpic::PaintShape(p, QRectF(background->rect()));
+		WhiteUserpic::PaintShape(p, QRectF(background->rect()));
 	}, background->lifetime());
 
 	upload->positionValue(
@@ -752,9 +753,9 @@ void UserpicButton::paintUserpicFrame(Painter &p, QPoint photoPosition) {
 		auto size = QSize{ _st.photoSize, _st.photoSize };
 		const auto ratio = style::DevicePixelRatio();
 		request.outer = request.resize = size * ratio;
-		const auto ayuOverride = AyuUserpic::ShouldOverrideShape(_shape);
-		if (ayuOverride) {
-			AyuUserpic::ApplyFrameRounding(
+		const auto whiteOverride = WhiteUserpic::ShouldOverrideShape(_shape);
+		if (whiteOverride) {
+			WhiteUserpic::ApplyFrameRounding(
 				request,
 				_roundingCorners,
 				_ellipseMask,
@@ -1162,9 +1163,9 @@ void UserpicButton::showCustom(QImage &&image) {
 			size * style::DevicePixelRatio(),
 			Qt::IgnoreAspectRatio,
 			Qt::SmoothTransformation);
-		const auto ayuOverride = AyuUserpic::ShouldOverrideShape(_shape);
+		const auto whiteOverride = WhiteUserpic::ShouldOverrideShape(_shape);
 		_userpic = Ui::PixmapFromImage(
-			ayuOverride
+			whiteOverride
 			? Images::Round(std::move(small), ImageRoundRadius::AyuUserpic)
 			: useForumShape()
 			? Images::Round(
@@ -1247,9 +1248,9 @@ void UserpicButton::fillShape(QPainter &p, QBrush brush) const {
 	p.setPen(Qt::NoPen);
 	p.setBrush(brush);
 	const auto size = _st.photoSize;
-	const auto ayuOverride = AyuUserpic::ShouldOverrideShape(_shape);
-	if (ayuOverride) {
-		AyuUserpic::PaintShape(p, 0, 0, size);
+	const auto whiteOverride = WhiteUserpic::ShouldOverrideShape(_shape);
+	if (whiteOverride) {
+		WhiteUserpic::PaintShape(p, 0, 0, size);
 	} else if (useForumShape()) {
 		const auto radius = size * Ui::ForumUserpicRadiusMultiplier();
 		p.drawRoundedRect(0, 0, size, size, radius, radius);
@@ -1286,8 +1287,8 @@ void UserpicButton::prepareUserpicPixmap() {
 						QSize(size, size) * ratio,
 						Qt::IgnoreAspectRatio,
 						Qt::SmoothTransformation);
-					const auto ayuNP = AyuUserpic::ShouldOverrideShape(_shape);
-					if (ayuNP) {
+					const auto whiteNP = WhiteUserpic::ShouldOverrideShape(_shape);
+					if (whiteNP) {
 						image = Images::Round(
 							std::move(image),
 							ImageRoundRadius::AyuUserpic);

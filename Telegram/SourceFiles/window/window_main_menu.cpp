@@ -7,7 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/window_main_menu.h"
 
-#include "ayu/ayu_settings.h"
+#include "white/white_settings.h"
 
 #include "apiwrap.h"
 
@@ -15,7 +15,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/event_filter.h"
 #include "base/qt_signal_producer.h"
 #include "boxes/about_box.h"
-#include "core/update_channel.h"
 #include "boxes/contacts_box.h"
 #include "boxes/premium_preview_box.h"
 #include "calls/group/calls_group_common.h"
@@ -23,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "calls/calls_instance.h"
 #include "core/application.h"
 #include "core/click_handler_types.h"
+#include "core/update_channel.h"
 #include "data/data_changes.h"
 #include "data/data_document_media.h"
 #include "data/data_folder.h"
@@ -30,12 +30,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_session.h"
 #include "data/data_stories.h"
 #include "data/data_user.h"
-#include "info/info_memento.h"
 #include "info/profile/info_profile_badge.h"
-#include "settings/settings_common.h"
 #include "info/profile/info_profile_emoji_status_panel.h"
 #include "info/profile/info_profile_icon.h"
 #include "info/stories/info_stories_widget.h"
+#include "info/info_memento.h"
 #include "lang/lang_keys.h"
 #include "main/main_account.h"
 #include "main/main_app_config.h"
@@ -46,6 +45,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/sections/settings_advanced.h"
 #include "settings/sections/settings_calls.h"
 #include "settings/sections/settings_information.h"
+#include "settings/settings_common.h"
 #include "storage/localstorage.h"
 #include "storage/storage_account.h"
 #include "support/support_templates.h"
@@ -57,18 +57,18 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/controls/userpic_button.h"
 #include "ui/effects/snowflakes.h"
 #include "ui/effects/toggle_arrow.h"
-#include "ui/new_badges.h"
-#include "ui/painter.h"
 #include "ui/text/text_options.h"
 #include "ui/text/text_utilities.h"
-#include "ui/ui_utility.h"
-#include "ui/unread_badge_paint.h"
-#include "ui/vertical_list.h"
 #include "ui/widgets/menu/menu_add_action_callback_factory.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/widgets/scroll_area.h"
 #include "ui/widgets/shadow.h"
 #include "ui/wrap/slide_wrap.h"
+#include "ui/new_badges.h"
+#include "ui/painter.h"
+#include "ui/ui_utility.h"
+#include "ui/unread_badge_paint.h"
+#include "ui/vertical_list.h"
 #include "wallet/wallet_panel.h"
 #include "window/themes/window_theme.h"
 #include "window/window_controller.h"
@@ -76,6 +76,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
 #include "window/window_session_controller_link_info.h"
+
 #include "styles/style_chat.h" // popupMenuExpandedSeparator
 #include "styles/style_menu_icons.h"
 #include "styles/style_settings.h"
@@ -90,17 +91,19 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtGui/QClipboard>
 
 // AyuGram includes
-#include "ayu/ayu_settings.h"
-#include "ayu/utils/telegram_helpers.h"
+#include "white/white_settings.h"
+#include "white/utils/telegram_helpers.h"
 #include "boxes/abstract_box.h"
-#include "styles/style_ayu_icons.h"
+#include "styles/style_white_icons.h"
 #include "lang_auto.h"
-#include "ayu/features/glass_effect/glass_effect.h"
-#include "ayu/ui/settings/settings_main.h"
-#include "ayu/features/whitegram_crypto.h"
-#include "ayu/features/whitegram_crypto_charts.h"
-#include "ayu/features/whitegram_backend/whitegram_backend.h"
-#include "ayu/ui/components/music_page.h"
+#include "white/features/glass_effect/glass_effect.h"
+#include "white/features/privacy_blur/privacy_blur.h"
+#include "white/ui/settings/settings_main.h"
+#include "white/features/whitegram_crypto.h"
+#include "white/features/whitegram_crypto_charts.h"
+#include "white/features/whitegram_backend/whitegram_backend.h"
+#include "white/ui/components/music_page.h"
+#include "white/features/mini_games/mini_games_panel.h"
 #include "ui/layers/generic_box.h"
 #include "ui/wrap/padding_wrap.h"
 #include "ui/wrap/vertical_layout.h"
@@ -163,7 +166,7 @@ void ShowCryptoChartBox(
 			{ 30, u"1M"_q },
 			{ 90, u"3M"_q },
 		});
-		auto initialDays = AyuSettings::getInstance().cryptoChartDays();
+		auto initialDays = WhiteSettings::getInstance().cryptoChartDays();
 		if (initialDays != 1 && initialDays != 7
 			&& initialDays != 30 && initialDays != 90) {
 			initialDays = 7;
@@ -263,7 +266,7 @@ void ShowCryptoChartBox(
 
 [[nodiscard]] rpl::producer<TextWithEntities> SetStatusLabel(
 		not_null<Main::Session*> session) {
-	return tr::ayu_AyuPreferences() | rpl::map([](const QString& text) {
+	return tr::white_AyuPreferences() | rpl::map([](const QString& text) {
 		return tr::link(text);
 	});
 }
@@ -505,6 +508,14 @@ MainMenu::MainMenu(
 	Ui::CreateChild<Ui::FlatLabel>(_footer.get(), st::mainMenuBetaLabel))
 , _version(AddVersionLabel(_footer)) {
 	setAttribute(Qt::WA_OpaquePaintEvent);
+	// The name is painted here; the menu rows below are children and stay sharp.
+	WhiteFeatures::PrivacyBlur::Watch(
+		this,
+		WhiteFeatures::PrivacyBlur::Part::Profile,
+		true);
+	WhiteFeatures::PrivacyBlur::Watch(
+		_userpicButton.data(),
+		WhiteFeatures::PrivacyBlur::Part::Profile);
 
 	setupUserpicButton();
 	setupAccountsToggle();
@@ -556,7 +567,7 @@ MainMenu::MainMenu(
 
 	_telegram->setMarkedText(tr::link(
 		u"Whitegram"_q,
-		u"https://github.com/ImCloviie"_q));
+		u"https://github.com/ImCloviie/whitegram"_q));
 	_telegram->setLinksTrusted();
 	setupFooterBetaBadge();
 	// The canary version is too long for the "Version {version}" form.
@@ -855,7 +866,7 @@ void MainMenu::showFinished() {
 void MainMenu::setupMenu() {
 	using namespace Settings;
 
-	const auto &settings = AyuSettings::getInstance();
+	const auto &settings = WhiteSettings::getInstance();
 
 	const auto controller = _controller;
 	const auto addAction = [&](
@@ -951,16 +962,29 @@ void MainMenu::setupMenu() {
 		)->setClickedCallback([=] {
 			// Hiding the layer destroys this menu and the lambda with it.
 			const auto window = controller;
-			AyuUi::MusicPage::Show(window);
+			WhiteUi::MusicPage::Show(window);
 			window->hideLayer(anim::type::normal);
 		});
+		if (settings.showMiniGamesInDrawer()) {
+			addAction(
+				Settings::trWhitegram(
+					QString::fromUtf8("Мини-игры"),
+					u"Mini-games"_q),
+				{ &st::menuIconBot }
+			)->setClickedCallback([=] {
+				// Hiding the layer destroys this menu and its lambda.
+				const auto window = controller;
+				WhiteFeatures::MiniGames::Show(window);
+				window->hideLayer(anim::type::normal);
+			});
+		}
 		if (settings.showLReadToggleInDrawer()) {
 			addAction(
-				tr::ayu_LReadMessages(),
-				{&st::ayuLReadMenuIcon}
+				tr::white_LReadMessages(),
+				{&st::whiteLReadMenuIcon}
 			)->setClickedCallback([=]() mutable
 			{
-				auto &ghost = AyuSettings::ghost(&controller->session());
+				auto &ghost = WhiteSettings::ghost(&controller->session());
 				const auto prev = ghost.sendReadMessages();
 				ghost.setSendReadMessages(false);
 
@@ -973,7 +997,7 @@ void MainMenu::setupMenu() {
 
 		if (settings.showSReadToggleInDrawer()) {
 			auto callback = [=](Fn<void()> &&close) mutable {
-				auto &ghost = AyuSettings::ghost(&controller->session());
+				auto &ghost = WhiteSettings::ghost(&controller->session());
 				const auto prev = ghost.sendReadMessages();
 				ghost.setSendReadMessages(true);
 
@@ -982,21 +1006,21 @@ void MainMenu::setupMenu() {
 
 				// slight delay for forums to send packets
 				dispatchToMainThread(crl::guard(controller, [=] {
-					auto &ghost = AyuSettings::ghost(&controller->session());
+					auto &ghost = WhiteSettings::ghost(&controller->session());
 					ghost.setSendReadMessages(prev);
 				}), 200);
 				close();
 			};
 
 			addAction(
-				tr::ayu_SReadMessages(),
-				{&st::ayuSReadMenuIcon}
+				tr::white_SReadMessages(),
+				{&st::whiteSReadMenuIcon}
 			)->setClickedCallback([=]
 			{
 				auto box = Ui::MakeConfirmBox({
-					.text = tr::ayu_ReadConfirmationBoxQuestion(),
+					.text = tr::white_ReadConfirmationBoxQuestion(),
 					.confirmed = callback,
-					.confirmText = tr::ayu_ReadConfirmationBoxActionText()
+					.confirmText = tr::white_ReadConfirmationBoxActionText()
 				});
 				Ui::show(std::move(box));
 			});
@@ -1098,22 +1122,22 @@ void MainMenu::setupMenu() {
 	}
 
 	if (settings.showGhostToggleInDrawer()) {
-		auto ghostActiveChanges = AyuSettings::getInstance().useGlobalGhostModeValue()
+		auto ghostActiveChanges = WhiteSettings::getInstance().useGlobalGhostModeValue()
 			| rpl::map([controller = _controller](bool) {
-				return AyuSettings::ghost(&controller->session()).ghostModeActiveValue();
+				return WhiteSettings::ghost(&controller->session()).ghostModeActiveValue();
 			})
 			| rpl::flatten_latest();
 
 		const auto ghostModeToggle = addAction(
-			tr::ayu_GhostModeToggle(),
-			{&st::ayuGhostIcon}
+			tr::white_GhostModeToggle(),
+			{&st::whiteGhostIcon}
 		)->toggleOn(std::move(ghostActiveChanges));
 
 		ghostModeToggle->toggledChanges(
 		) | rpl::on_next(
 			[controller = _controller](bool ghostMode)
 			{
-				auto &ghost = AyuSettings::ghost(&controller->session());
+				auto &ghost = WhiteSettings::ghost(&controller->session());
 				ghost.setGhostModeEnabled(ghostMode);
 			},
 			ghostModeToggle->lifetime());
@@ -1125,25 +1149,39 @@ void MainMenu::setupMenu() {
 				QString::fromUtf8("Эффект стекла"),
 				u"Glass effect"_q),
 			{ &st::menuIconChangeColors }
-		)->toggleOn(AyuSettings::getInstance().glassEffectValue());
+		)->toggleOn(WhiteSettings::getInstance().glassEffectValue());
 
 		glassToggle->toggledChanges(
 		) | rpl::on_next([](bool enabled) {
-			AyuSettings::getInstance().setGlassEffect(enabled);
+			WhiteSettings::getInstance().setGlassEffect(enabled);
 		}, glassToggle->lifetime());
+	}
+
+	if (settings.showPrivacyBlurToggleInDrawer()) {
+		const auto blurToggle = addAction(
+			Settings::trWhitegram(
+				QString::fromUtf8("Размытие личного"),
+				u"Privacy blur"_q),
+			{ &st::menuIconSpoiler }
+		)->toggleOn(WhiteSettings::getInstance().privacyBlurValue());
+
+		blurToggle->toggledChanges(
+		) | rpl::on_next([](bool enabled) {
+			WhiteSettings::getInstance().setPrivacyBlur(enabled);
+		}, blurToggle->lifetime());
 	}
 
 	if (settings.showStreamerToggleInDrawer()) {
 		const auto streamerModeToggle = addAction(
-			tr::ayu_StreamerModeToggle(),
-			{&st::ayuStreamerModeMenuIcon}
-		)->toggleOn(AyuSettings::getInstance().streamerModeValue());
+			tr::white_StreamerModeToggle(),
+			{&st::whiteStreamerModeMenuIcon}
+		)->toggleOn(WhiteSettings::getInstance().streamerModeValue());
 
 		streamerModeToggle->toggledChanges(
 		) | rpl::on_next(
 			[=](bool enabled)
 			{
-				AyuSettings::getInstance().setStreamerMode(enabled);
+				WhiteSettings::getInstance().setStreamerMode(enabled);
 			},
 			streamerModeToggle->lifetime());
 	}
@@ -1171,7 +1209,7 @@ void MainMenu::setupMenu() {
 				const QString &coinId,
 				bool fiatRow,
 				const QString &fiatCode) {
-			const auto &s = AyuSettings::getInstance();
+			const auto &s = WhiteSettings::getInstance();
 			const auto showChart = s.showCryptoCharts();
 			const auto rowHeight = 40;
 
@@ -1255,7 +1293,7 @@ void MainMenu::setupMenu() {
 				delete cryptoContainer->widgetAt(0);
 			}
 
-			const auto &s = AyuSettings::getInstance();
+			const auto &s = WhiteSettings::getInstance();
 			const auto fiat = s.cryptoFiatCurrency();
 			const auto &prices = Whitegram::CryptoProvider::instance()
 				.currentPrices();
@@ -1401,22 +1439,22 @@ void MainMenu::setupMenu() {
 			rebuild();
 		}, cryptoContainer->lifetime());
 
-		AyuSettings::getInstance().cryptoFiatCurrencyChanges(
+		WhiteSettings::getInstance().cryptoFiatCurrencyChanges(
 		) | rpl::on_next([=](int) {
 			rebuild();
 		}, cryptoContainer->lifetime());
 
-		AyuSettings::getInstance().showCryptoChartsChanges(
+		WhiteSettings::getInstance().showCryptoChartsChanges(
 		) | rpl::on_next([=](bool) {
 			rebuild();
 		}, cryptoContainer->lifetime());
 
-		AyuSettings::getInstance().showCryptoChangesChanges(
+		WhiteSettings::getInstance().showCryptoChangesChanges(
 		) | rpl::on_next([=](bool) {
 			rebuild();
 		}, cryptoContainer->lifetime());
 
-		AyuSettings::getInstance().cryptoChartDaysChanges(
+		WhiteSettings::getInstance().cryptoChartDaysChanges(
 		) | rpl::on_next([=](int) {
 			// The new period changes the wanted history set: the provider
 			// refetches it and the rebuild follows from historiesValue().
@@ -1448,9 +1486,9 @@ void MainMenu::setupMenu() {
 		// Subscribe to this window's account, including server corrections
 		// received while another account is active.
 		auto timeText = rpl::combine(
-			AyuSettings::getInstance().timeSpentValue(_controller->session().userId().bare),
-			AyuSettings::getInstance().timeSpentFormatValue(),
-			AyuSettings::getInstance().timeSpentLabelStyleValue()
+			WhiteSettings::getInstance().timeSpentValue(_controller->session().userId().bare),
+			WhiteSettings::getInstance().timeSpentFormatValue(),
+			WhiteSettings::getInstance().timeSpentLabelStyleValue()
 		) | rpl::map([labelPrefix](int64 minutes, int format, int labelStyle) {
 			return labelPrefix(labelStyle)
 				+ formatTimeSpent(minutes, format);
@@ -1643,7 +1681,7 @@ OthersUnreadState OtherAccountsUnreadStateCurrent(
 		if (account.get() == current) {
 			continue;
 		} else if (const auto session = account->maybeSession()) {
-			const auto &accountNotif = AyuSettings::accountNotifications(session);
+			const auto &accountNotif = WhiteSettings::accountNotifications(session);
 			if (accountNotif.completelyMute() || !accountNotif.includeInUnreadCounter()) {
 				continue;
 			}

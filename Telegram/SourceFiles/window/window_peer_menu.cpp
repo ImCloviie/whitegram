@@ -7,146 +7,154 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/window_peer_menu.h"
 
-#include "base/call_delayed.h"
-#include "menu/menu_check_item.h"
-#include "menu/menu_mark_as_read.h"
-#include "boxes/about_box.h"
-#include "boxes/share_box.h"
-#include "boxes/star_gift_box.h"
-#include "chat_helpers/compose/compose_show.h"
-#include "chat_helpers/message_field.h"
-#include "chat_helpers/share_message_phrase_factory.h"
-#include "ui/basic_click_handlers.h"
-#include "ui/controls/userpic_button.h"
-#include "ui/wrap/slide_wrap.h"
-#include "ui/wrap/vertical_layout.h"
-#include "ui/widgets/fields/input_field.h"
+#include "api/api_blocked_peers.h"
+#include "api/api_chat_filters.h"
 #include "api/api_chat_participants.h"
 #include "api/api_communities.h"
 #include "api/api_global_privacy.h"
-#include "lang/lang_keys.h"
-#include "lottie/lottie_icon.h"
-#include "ui/boxes/confirm_box.h"
-#include "base/random.h"
-#include "base/options.h"
-#include "base/unixtime.h"
-#include "base/unique_qptr.h"
-#include "base/qt/qt_key_modifiers.h"
-#include "boxes/delete_messages_box.h"
-#include "boxes/max_invite_box.h"
-#include "boxes/moderate_messages_box.h"
-#include "boxes/select_future_owner_box.h"
-#include "boxes/choose_filter_box.h"
-#include "boxes/create_poll_box.h"
-#include "boxes/edit_todo_list_box.h"
-#include "boxes/pin_messages_box.h"
-#include "boxes/premium_limits_box.h"
-#include "boxes/report_messages_box.h"
-#include "boxes/filters/edit_filter_chats_list.h"
-#include "boxes/peers/add_bot_to_chat_box.h"
-#include "boxes/peers/add_participants_box.h"
-#include "boxes/peers/edit_forum_topic_box.h"
-#include "boxes/peers/edit_contact_box.h"
-#include "boxes/peers/prepare_short_info_box.h"
-#include "calls/calls_instance.h"
-#include "inline_bots/bot_attach_web_view.h" // InlineBots::PeerType.
-#include "ui/toast/toast.h"
-#include "ui/text/format_values.h"
-#include "ui/text/text_utilities.h"
-#include "ui/widgets/chat_filters_tabs_strip.h"
-#include "ui/widgets/labels.h"
-#include "ui/widgets/checkbox.h"
-#include "ui/widgets/popup_menu.h"
-#include "ui/widgets/menu/menu_add_action_callback_factory.h"
-#include "ui/layers/generic_box.h"
-#include "ui/delayed_activation.h"
-#include "ui/vertical_list.h"
-#include "ui/controls/feature_list.h"
-#include "ui/ui_utility.h"
-#include "main/main_app_config.h"
-#include "main/main_session.h"
-#include "main/main_session_settings.h"
-#include "menu/menu_mute.h"
-#include "menu/menu_ttl_validator.h"
-#include "apiwrap.h"
-#include "mainwidget.h"
-#include "api/api_blocked_peers.h"
-#include "api/api_chat_filters.h"
 #include "api/api_polls.h"
 #include "api/api_todo_lists.h"
 #include "api/api_updates.h"
-#include "mtproto/mtproto_config.h"
-#include "history/history.h"
-#include "history/history_item_helpers.h" // GetErrorForSending.
-#include "history/history_item_components.h"
-#include "history/view/controls/history_view_forward_panel.h"
-#include "history/view/history_view_context_menu.h"
-#include "history/view/history_view_schedule_box.h"
-#include "iv/editor/iv_editor_session.h"
-#include "wallet/wallet_panel.h"
-#include "window/window_columns.h"
-#include "window/window_separate_id.h"
-#include "window/window_session_controller.h"
-#include "window/window_controller.h"
-#include "settings/sections/settings_advanced.h"
-#include "settings/sections/settings_premium.h"
-#include "settings/settings_common.h"
-#include "support/support_helper.h"
-#include "info/info_controller.h"
-#include "info/info_memento.h"
-#include "info/channel_statistics/boosts/info_boosts_widget.h"
-#include "info/channel_statistics/earn/info_channel_earn_widget.h"
-#include "info/channel_statistics/earn/earn_icons.h"
-#include "info/profile/info_profile_cover.h"
-#include "info/profile/info_profile_values.h"
-#include "info/statistics/info_statistics_widget.h"
-#include "info/stories/info_stories_widget.h"
+#include "apiwrap.h"
+#include "base/qt/qt_key_modifiers.h"
+#include "base/call_delayed.h"
+#include "base/options.h"
+#include "base/random.h"
+#include "base/unique_qptr.h"
+#include "base/unixtime.h"
+#include "boxes/filters/edit_filter_chats_list.h"
+#include "boxes/peers/add_bot_to_chat_box.h"
+#include "boxes/peers/add_participants_box.h"
+#include "boxes/peers/edit_contact_box.h"
+#include "boxes/peers/edit_forum_topic_box.h"
+#include "boxes/peers/edit_participants_box.h"
+#include "boxes/peers/edit_peer_info_box.h"
+#include "boxes/peers/manage_community_box.h"
+#include "boxes/peers/prepare_short_info_box.h"
+#include "boxes/about_box.h"
+#include "boxes/choose_filter_box.h"
+#include "boxes/create_poll_box.h"
+#include "boxes/delete_messages_box.h"
+#include "boxes/edit_todo_list_box.h"
+#include "boxes/max_invite_box.h"
+#include "boxes/moderate_messages_box.h"
+#include "boxes/pin_messages_box.h"
+#include "boxes/premium_limits_box.h"
+#include "boxes/premium_preview_box.h"
+#include "boxes/report_messages_box.h"
+#include "boxes/select_future_owner_box.h"
+#include "boxes/share_box.h"
+#include "boxes/star_gift_box.h"
+#include "boxes/story_drafts_box.h"
+#include "calls/calls_instance.h"
+#include "chat_helpers/compose/compose_show.h"
+#include "chat_helpers/message_field.h"
+#include "chat_helpers/share_message_phrase_factory.h"
+#include "core/application.h"
+#include "core/ui_integration.h"
 #include "data/components/scheduled_messages.h"
 #include "data/components/welcome_messages.h"
 #include "data/notify/data_notify_settings.h"
 #include "data/stickers/data_custom_emoji.h"
 #include "data/data_changes.h"
-#include "data/data_session.h"
-#include "data/data_folder.h"
-#include "data/data_poll.h"
 #include "data/data_channel.h"
 #include "data/data_chat.h"
+#include "data/data_chat_filters.h"
 #include "data/data_community.h"
+#include "data/data_folder.h"
 #include "data/data_forum.h"
 #include "data/data_forum_topic.h"
-#include "data/data_user.h"
+#include "data/data_histories.h"
+#include "data/data_peer_values.h"
+#include "data/data_poll.h"
 #include "data/data_saved_messages.h"
 #include "data/data_saved_sublist.h"
-#include "data/data_histories.h"
-#include "data/data_chat_filters.h"
-#include "data/data_peer_values.h"
+#include "data/data_session.h"
+#include "data/data_user.h"
 #include "dialogs/dialogs_key.h"
-#include "core/application.h"
-#include "core/ui_integration.h"
 #include "export/export_manager.h"
-#include "boxes/peers/edit_participants_box.h"
-#include "boxes/peers/edit_peer_info_box.h"
-#include "boxes/peers/manage_community_box.h"
-#include "boxes/premium_preview_box.h"
+#include "history/view/controls/history_view_forward_panel.h"
+#include "history/view/history_view_context_menu.h"
+#include "history/view/history_view_schedule_box.h"
+#include "history/history.h"
+#include "history/history_item_components.h"
+#include "history/history_item_helpers.h" // GetErrorForSending.
+#include "info/channel_statistics/boosts/info_boosts_widget.h"
+#include "info/channel_statistics/earn/earn_icons.h"
+#include "info/channel_statistics/earn/info_channel_earn_widget.h"
+#include "info/profile/info_profile_cover.h"
+#include "info/profile/info_profile_values.h"
+#include "info/statistics/info_statistics_widget.h"
+#include "info/stories/info_stories_widget.h"
+#include "info/info_controller.h"
+#include "info/info_memento.h"
+#include "inline_bots/bot_attach_web_view.h" // InlineBots::PeerType.
+#include "iv/editor/iv_editor_session.h"
+#include "lang/lang_keys.h"
+#include "lottie/lottie_icon.h"
+#include "main/main_app_config.h"
+#include "main/main_session.h"
+#include "main/main_session_settings.h"
+#include "mainwidget.h"
+#include "media/stories/media_stories_post.h"
+#include "menu/menu_check_item.h"
+#include "menu/menu_mark_as_read.h"
+#include "menu/menu_mute.h"
+#include "menu/menu_ttl_validator.h"
+#include "mtproto/mtproto_config.h"
+#include "settings/sections/settings_advanced.h"
+#include "settings/sections/settings_premium.h"
+#include "settings/settings_common.h"
+#include "support/support_helper.h"
+#include "ui/boxes/confirm_box.h"
+#include "ui/controls/feature_list.h"
+#include "ui/controls/userpic_button.h"
+#include "ui/layers/generic_box.h"
+#include "ui/text/format_values.h"
+#include "ui/text/text_utilities.h"
+#include "ui/toast/toast.h"
+#include "ui/widgets/fields/input_field.h"
+#include "ui/widgets/menu/menu_add_action_callback_factory.h"
+#include "ui/widgets/chat_filters_tabs_strip.h"
+#include "ui/widgets/checkbox.h"
+#include "ui/widgets/labels.h"
+#include "ui/widgets/popup_menu.h"
+#include "ui/wrap/slide_wrap.h"
+#include "ui/wrap/vertical_layout.h"
+#include "ui/basic_click_handlers.h"
+#include "ui/delayed_activation.h"
+#include "ui/ui_utility.h"
+#include "ui/vertical_list.h"
+#include "wallet/wallet_panel.h"
+#include "window/window_columns.h"
+#include "window/window_controller.h"
+#include "window/window_separate_id.h"
+#include "window/window_session_controller.h"
+
+#include "styles/style_boxes.h"
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_credits.h"
 #include "styles/style_layers.h"
-#include "styles/style_boxes.h"
-#include "styles/style_share_box.h"
-#include "styles/style_window.h" // st::windowMinWidth
 #include "styles/style_menu_icons.h"
 #include "styles/style_premium.h"
+#include "styles/style_share_box.h"
 #include "styles/style_wallet.h"
+#include "styles/style_window.h" // st::windowMinWidth
 
 #include <QAction>
 #include <QtWidgets/QApplication>
 
 // AyuGram includes
-#include "ayu/utils/telegram_helpers.h"
-#include "styles/style_ayu_icons.h"
-#include "ayu/ui/context_menu/context_menu.h"
-#include "ayu/features/forward/ayu_forward.h"
+#include "white/utils/telegram_helpers.h"
+#include "styles/style_white_icons.h"
+#include "white/ui/context_menu/context_menu.h"
+#include "white/features/forward/white_forward.h"
+#include "white/features/local_pins/local_pins.h"
+#include "white/features/chat_wrapped/chat_wrapped_box.h"
+#include "white/features/mini_games/mini_games_invite.h"
+#include "dialogs/dialogs_main_list.h"
+#include "dialogs/dialogs_pinned_list.h"
 
 
 namespace Window {
@@ -315,6 +323,8 @@ private:
 	void addToggleMuteSubmenu(bool addSeparator);
 	void addSupportInfo();
 	void addInfo();
+	void addPostStory();
+	void addStoryDrafts();
 	void addStoryArchive();
 	void addNewWindow(bool addSeparator = true);
 	void addUngroup();
@@ -450,9 +460,30 @@ void TogglePinnedThread(
 	if (isPinned && PinnedLimitReached(controller, entry)) {
 		return;
 	}
+	const auto history = entry->asHistory();
+	const auto local = history
+		&& (isPinned
+			? WhiteFeatures::LocalPins::ShouldPinLocally(history)
+			: WhiteFeatures::LocalPins::IsLocal(history));
 
-	owner->setChatPinned(entry, FilterId(), isPinned);
-	if (const auto history = entry->asHistory()) {
+	if (local && isPinned) {
+		// Local pins go after the cloud ones, as they will after a reload.
+		owner->chatsListFor(history)->pinned()->addPinned(history);
+		owner->notifyPinnedDialogsOrderUpdated();
+	} else {
+		owner->setChatPinned(entry, FilterId(), isPinned);
+	}
+	if (local) {
+		if (isPinned) {
+			WhiteFeatures::LocalPins::Add(history);
+			controller->content()->dialogsToUp();
+		} else {
+			WhiteFeatures::LocalPins::Remove(history);
+		}
+		if (onToggled) {
+			onToggled();
+		}
+	} else if (history) {
 		const auto flags = isPinned
 			? MTPmessages_ToggleDialogPin::Flag::f_pinned
 			: MTPmessages_ToggleDialogPin::Flag(0);
@@ -662,6 +693,30 @@ void Filler::addInfo() {
 			}
 		}
 	}, infoPeer->isUser() ? &st::menuIconProfile : &st::menuIconInfo);
+}
+
+void Filler::addPostStory() {
+	if (!_peer
+		|| _topic
+		|| _sublist
+		|| !Media::Stories::CanPostStory(_peer)) {
+		return;
+	}
+	const auto controller = _controller;
+	const auto peer = _peer;
+	_addAction(tr::lng_story_post_button(tr::now), [=] {
+		Media::Stories::PostStory(controller, peer);
+	}, &st::menuIconStoryPost);
+}
+
+void Filler::addStoryDrafts() {
+	if (!_peer || _topic || _sublist || !_peer->isSelf()) {
+		return;
+	}
+	const auto controller = _controller;
+	_addAction(tr::lng_story_drafts_button(tr::now), [=] {
+		ShowStoryDraftsBox(controller);
+	}, &st::menuIconStoriesSavedSection);
 }
 
 void Filler::addStoryArchive() {
@@ -1922,7 +1977,7 @@ void Filler::fillContextMenuActions() {
 	addUngroup();
 	addHidePromotion();
 	addToggleArchive();
-	AyuUi::AddCustomArchiveActions(_peer, _controller, _addAction);
+	WhiteUi::AddCustomArchiveActions(_peer, _controller, _addAction);
 	addTogglePin();
 	if (ViewProfileInChatsListContextMenu.value()) {
 		addInfo();
@@ -1931,6 +1986,8 @@ void Filler::fillContextMenuActions() {
 	addToggleUnreadMark();
 	addToggleTopicClosed();
 	addToggleFolder();
+	WhiteFeatures::ChatWrapped::AddAction(_peer, _controller, _addAction);
+	WhiteFeatures::MiniGames::AddAction(_peer, _controller, _addAction);
 	if (const auto user = _peer->asUser()) {
 		if (!user->isContact()) {
 			addBlockUser();
@@ -1938,7 +1995,7 @@ void Filler::fillContextMenuActions() {
 	}
 	addBanFromChannel();
 	addClearHistory();
-	AyuUi::AddDeleteOwnMessagesAction(_peer, _topic, _controller, _addAction);
+	WhiteUi::AddDeleteOwnMessagesAction(_peer, _topic, _controller, _addAction);
 	addDeleteChat();
 	addLeaveChat();
 	addDeleteTopic();
@@ -1946,14 +2003,19 @@ void Filler::fillContextMenuActions() {
 
 void Filler::fillHistoryActions() {
 	addToggleMuteSubmenu(true);
-	AyuUi::AddCustomArchiveActions(_peer, _controller, _addAction);
-	AyuUi::AddAyuGramActions(_peer, _thread, _controller, _addAction);
+	WhiteUi::AddCustomArchiveActions(_peer, _controller, _addAction);
+	WhiteUi::AddAyuGramActions(_peer, _thread, _controller, _addAction);
 	addCreateTopic();
 	addInfo();
-	AyuUi::AddJumpToBeginningAction(_peer, _thread, _controller, _addAction);
-	AyuUi::AddOpenChannelAction(_peer, _controller, _addAction);
+	WhiteUi::AddJumpToBeginningAction(_peer, _thread, _controller, _addAction);
+	WhiteUi::AddChatReplayAction(_thread, _controller, _addAction);
+	WhiteFeatures::ChatWrapped::AddAction(_peer, _controller, _addAction);
+	WhiteFeatures::MiniGames::AddAction(_peer, _controller, _addAction);
+	WhiteUi::AddOpenChannelAction(_peer, _controller, _addAction);
 	addViewAsTopics();
 	addManageChat();
+	addPostStory();
+	addStoryDrafts();
 	addStoryArchive();
 	addSupportInfo();
 	addBoostChat();
@@ -1967,7 +2029,7 @@ void Filler::fillHistoryActions() {
 	addTranslate();
 	addReport();
 	addClearHistory();
-	AyuUi::AddDeleteOwnMessagesAction(_peer, _topic, _controller, _addAction);
+	WhiteUi::AddDeleteOwnMessagesAction(_peer, _topic, _controller, _addAction);
 	addDeleteChat();
 	addLeaveChat();
 }
@@ -1983,14 +2045,16 @@ void Filler::fillProfileActions() {
 	addSendGift();
 	addSendMoney();
 	addViewStatistics();
+	addPostStory();
+	addStoryDrafts();
 	addStoryArchive();
 	addManageChat();
 	addSetPersonalChannel();
 	addTopicLink();
 	addManageTopic();
 	addToggleTopicClosed();
-	AyuUi::AddOpenChannelAction(_peer, _controller, _addAction);
-	AyuUi::AddShadowBanAction(_peer, _addAction);
+	WhiteUi::AddOpenChannelAction(_peer, _controller, _addAction);
+	WhiteUi::AddShadowBanAction(_peer, _addAction);
 	addViewDiscussion();
 	addDirectMessages();
 	addExportChat();
@@ -2005,10 +2069,14 @@ void Filler::fillProfileActions() {
 }
 
 void Filler::fillRepliesActions() {
-	AyuUi::AddAyuGramActions(_peer, _thread, _controller, _addAction);
+	WhiteUi::AddAyuGramActions(_peer, _thread, _controller, _addAction);
 	if (_topic) {
 		addInfo();
-		AyuUi::AddJumpToBeginningAction(_peer, _thread, _controller, _addAction);
+		WhiteUi::AddJumpToBeginningAction(_peer, _thread, _controller, _addAction);
+		WhiteUi::AddChatReplayAction(
+			_thread,
+			_controller,
+			_addAction);
 		addManageTopic();
 	}
 	addBoostChat();
@@ -2812,6 +2880,8 @@ void PeerMenuBlockUserBox(
 		: nullptr;
 
 	if (allFromUser) {
+		// A long name wraps the label instead of cutting it.
+		allFromUser->setAllowTextLines();
 		box->addSkip(st::boxLittleSkip);
 	}
 
@@ -3704,10 +3774,10 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 			options,
 			forwardOptions);
 		const auto items = history->owner().idsToItems(msgIds);
-		const auto ayuForwarding = AyuForward::isAyuForwardNeeded(items)
-			|| AyuForward::isFullAyuForwardNeeded(items.front());
+		const auto whiteForwarding = WhiteForward::isAyuForwardNeeded(items)
+			|| WhiteForward::isFullAyuForwardNeeded(items.front());
 
-		if ((!state->submit || ayuForwarding) && successCallback) {
+		if ((!state->submit || whiteForwarding) && successCallback) {
 			successCallback();
 		}
 		// AyuGram-changed

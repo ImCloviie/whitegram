@@ -7,36 +7,39 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "media/player/media_player_widget.h"
 
-#include "platform/platform_specific.h"
-#include "data/data_document.h"
-#include "data/data_session.h"
-#include "data/data_peer.h"
 #include "core/application.h"
 #include "core/core_settings.h"
-#include "ui/widgets/labels.h"
-#include "ui/widgets/continuous_sliders.h"
-#include "ui/widgets/shadow.h"
-#include "ui/widgets/buttons.h"
-#include "ui/widgets/popup_menu.h"
-#include "ui/widgets/dropdown_menu.h"
-#include "ui/widgets/menu/menu_action.h"
-#include "ui/wrap/fade_wrap.h"
-#include "ui/effects/ripple_animation.h"
-#include "ui/text/format_values.h"
-#include "ui/text/format_song_document_name.h"
-#include "lang/lang_keys.h"
-#include "media/audio/media_audio.h"
-#include "media/view/media_view_playback_progress.h"
-#include "media/player/media_player_button.h"
-#include "media/player/media_player_instance.h"
-#include "media/player/media_player_dropdown.h"
-#include "media/player/media_player_volume_controller.h"
+#include "data/data_document.h"
+#include "data/data_peer.h"
+#include "data/data_session.h"
 #include "history/history_item.h"
 #include "history/history_item_helpers.h"
-#include "storage/storage_account.h"
+#include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "media/audio/media_audio.h"
+#include "media/player/media_player_button.h"
+#include "media/player/media_player_dropdown.h"
+#include "media/player/media_player_instance.h"
+#include "media/player/media_player_volume_controller.h"
+#include "media/view/media_view_playback_progress.h"
+#include "platform/platform_specific.h"
+#include "storage/storage_account.h"
+#include "ui/effects/ripple_animation.h"
+#include "ui/text/format_song_document_name.h"
+#include "ui/text/format_values.h"
+#include "ui/widgets/menu/menu_action.h"
+#include "ui/widgets/buttons.h"
+#include "ui/widgets/continuous_sliders.h"
+#include "ui/widgets/dropdown_menu.h"
+#include "ui/widgets/labels.h"
+#include "ui/widgets/popup_menu.h"
+#include "ui/widgets/shadow.h"
+#include "ui/wrap/fade_wrap.h"
 #include "window/window_session_controller.h"
-#include "ayu/features/glass_effect/glass_effect.h"
+#include "white/features/eye_background/eye_background.h"
+#include "white/features/glass_effect/glass_effect.h"
+#include "white/features/music/voice_volume.h"
+
 #include "styles/style_media_player.h"
 
 namespace Media {
@@ -92,7 +95,7 @@ Widget::Widget(
 
 	setAttribute(
 		Qt::WA_OpaquePaintEvent,
-		!AyuFeatures::GlassEffect::CreateTranslucent());
+		!WhiteFeatures::GlassEffect::CreateTranslucent());
 	setMouseTracking(true);
 	resize(width(), st::mediaPlayerHeight + st::lineWidth);
 
@@ -132,14 +135,13 @@ Widget::Widget(
 
 	updateVolumeToggleIcon();
 	_volumeToggle->setClickedCallback([=] {
-		const auto volume = (Core::App().settings().songVolume() > 0)
+		const auto volume = (Whitegram::Music::PlayerVolume(_type) > 0)
 			? 0.
-			: Core::App().settings().rememberedSongVolume();
-		Core::App().settings().setSongVolume(volume);
+			: Whitegram::Music::RememberedPlayerVolume(_type);
+		Whitegram::Music::SetPlayerVolume(_type, volume);
 		Core::App().saveSettingsDelayed();
-		mixer()->setSongVolume(volume);
 	});
-	Core::App().settings().songVolumeChanges(
+	Whitegram::Music::PlayerVolumeChanges(
 	) | rpl::on_next([=] {
 		updateVolumeToggleIcon();
 	}, lifetime());
@@ -203,7 +205,8 @@ Widget::Widget(
 		handleSongUpdate(state);
 	}, lifetime());
 
-	PrepareVolumeDropdown(_volume.get(), controller, _volumeToggle->events(
+	auto type = _typeChanges.events_starting_with_copy(_type);
+	PrepareVolumeDropdown(_volume.get(), controller, std::move(type), _volumeToggle->events(
 	) | rpl::filter([=](not_null<QEvent*> e) {
 		return (e->type() == QEvent::Wheel);
 	}) | rpl::map([=](not_null<QEvent*> e) {
@@ -295,7 +298,11 @@ void Widget::setupRightControls() {
 			// Glass: the bar under us is already filled with the translucent
 			// color, so replace the title pixels instead of a second layer.
 			if (!fill.isEmpty()) {
-				p.setCompositionMode(QPainter::CompositionMode_Source);
+				using namespace WhiteFeatures::EyeBackground;
+				// The film lies over the eye where it replaces the desktop.
+				if (!PaintBehind(p, raw, fill)) {
+					p.setCompositionMode(QPainter::CompositionMode_Source);
+				}
 				p.fillRect(fill, st::mediaPlayerBg);
 			}
 			return;
@@ -311,8 +318,8 @@ void Widget::setupRightControls() {
 }
 
 void Widget::updateVolumeToggleIcon() {
-	_volumeToggle->setIconOverride([] {
-		const auto volume = Core::App().settings().songVolume();
+	_volumeToggle->setIconOverride([&] {
+		const auto volume = Whitegram::Music::PlayerVolume(_type);
 		return (volume == 0.)
 			? &st::mediaPlayerVolumeIcon0
 			: (volume < 0.66)
@@ -681,6 +688,8 @@ void Widget::updateControlsVisibility() {
 void Widget::setType(AudioMsgId::Type type) {
 	if (_type != type) {
 		_type = type;
+		_typeChanges.fire_copy(type);
+		updateVolumeToggleIcon();
 		handleSongChange();
 		updateControlsVisibility();
 		updateLabelsGeometry();

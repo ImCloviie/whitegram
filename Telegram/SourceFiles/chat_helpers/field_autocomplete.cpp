@@ -53,6 +53,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/rect.h"
 #include "ui/round_rect.h"
 #include "ui/ui_utility.h"
+
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_dialogs.h"
@@ -61,7 +62,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtWidgets/QApplication>
 
 // AyuGram includes
-#include "ayu/ayu_settings.h"
+#include "white/white_settings.h"
+#include "white/features/privacy_blur/privacy_blur.h"
 
 
 namespace ChatHelpers {
@@ -100,8 +102,8 @@ template <typename T, typename U>
 class FieldAutocomplete::Inner final : public Ui::RpWidget {
 public:
 	struct ScrollTo {
-		int top;
-		int bottom;
+		int top = 0;
+		int bottom = 0;
 	};
 
 	Inner(
@@ -468,7 +470,7 @@ bool FieldAutocomplete::clearFilteredBotCommands() {
 FieldAutocomplete::StickerRows FieldAutocomplete::getStickerSuggestions() {
 	const auto data = &_session->data().stickers();
 	const auto list = data->getListByEmoji({ _emoji }, _stickersSeed);
-	const auto &settings = AyuSettings::getInstance();
+	const auto &settings = WhiteSettings::getInstance();
 	auto result = ranges::views::all(
 		list
 	) | ranges::views::filter([&](not_null<DocumentData*> sticker) {
@@ -2035,6 +2037,10 @@ void InitFieldAutocomplete(
 		descriptor.stOverride);
 	const auto raw = autocomplete.get();
 	const auto field = descriptor.field;
+	// Mention, command and sticker suggestions show names and text.
+	WhiteFeatures::PrivacyBlur::Watch(
+		raw,
+		WhiteFeatures::PrivacyBlur::Part::Compose);
 
 	field->rawTextEdit()->installEventFilter(raw);
 

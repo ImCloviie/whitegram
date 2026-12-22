@@ -16,16 +16,17 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/settings_common.h" // HighlightArgs.
 #include "ui/boxes/confirm_box.h"
 #include "ui/effects/round_checkbox.h"
-#include "ui/painter.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/popup_menu.h"
+#include "ui/painter.h"
 #include "window/window_separate_id.h"
 #include "window/window_session_controller.h"
+
 #include "styles/style_boxes.h"
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
 #include "styles/style_widgets.h"
-#include "styles/style_ayu_icons.h"
+#include "styles/style_white_icons.h"
 
 namespace {
 
@@ -103,8 +104,8 @@ bool SelectableContactRow::isMutualContact() const {
 QSize SelectableContactRow::rightActionSize() const {
 	return isMutualContact()
 		? QSize(
-			st::ayuContactsMutualIcon.width(),
-			st::ayuContactsMutualIcon.height())
+			st::whiteContactsMutualIcon.width(),
+			st::whiteContactsMutualIcon.height())
 		: QSize();
 }
 
@@ -136,8 +137,8 @@ void SelectableContactRow::rightActionPaint(
 		return;
 	}
 	(selected || actionSelected
-		? st::ayuContactsMutualIconOver
-		: st::ayuContactsMutualIcon).paint(p, x, y, outerWidth);
+		? st::whiteContactsMutualIconOver
+		: st::whiteContactsMutualIcon).paint(p, x, y, outerWidth);
 }
 
 class ContactsListController final
@@ -252,7 +253,7 @@ void ContactsListController::rowRightActionClicked(
 	if (const auto user = row->peer()->asUser();
 		user && (user->flags() & UserDataFlag::MutualContact)) {
 		delegate()->peerListUiShow()->showToast(
-			tr::ayu_MutualContactInfo(tr::now));
+			tr::white_MutualContactInfo(tr::now));
 	}
 }
 

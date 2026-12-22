@@ -8,31 +8,32 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_who_reacted.h"
 
 #include "api/api_global_privacy.h"
-#include "history/history_item.h"
-#include "history/history.h"
+#include "apiwrap.h"
+#include "base/unixtime.h"
+#include "base/weak_ptr.h"
 #include "data/stickers/data_custom_emoji.h"
-#include "data/data_peer.h"
-#include "data/data_chat.h"
-#include "data/data_channel.h"
-#include "data/data_document.h"
-#include "data/data_user.h"
 #include "data/data_changes.h"
-#include "data/data_session.h"
+#include "data/data_channel.h"
+#include "data/data_chat.h"
+#include "data/data_document.h"
 #include "data/data_media_types.h"
 #include "data/data_message_reaction_id.h"
+#include "data/data_peer.h"
 #include "data/data_peer_values.h"
+#include "data/data_session.h"
+#include "data/data_user.h"
+#include "history/history.h"
+#include "history/history_item.h"
 #include "lang/lang_keys.h"
 #include "main/main_app_config.h"
 #include "main/main_session.h"
-#include "base/unixtime.h"
-#include "base/weak_ptr.h"
 #include "ui/controls/who_reacted_context_action.h"
-#include "apiwrap.h"
+
 #include "styles/style_chat_helpers.h"
 
 // AyuGram includes
-#include "ayu/ayu_settings.h"
-#include "ayu/features/filters/filters_controller.h"
+#include "white/white_settings.h"
+#include "white/features/filters/filters_controller.h"
 
 
 namespace Api {
@@ -664,7 +665,7 @@ rpl::producer<Ui::WhoReadContent> WhoReacted(
 			}
 			auto &owner = item->history()->owner();
 			auto blockedReactionsCount = 0;
-			const auto &settings = AyuSettings::getInstance();
+			const auto &settings = WhiteSettings::getInstance();
 			if (settings.filtersEnabled()) {
 				peers.list.erase(ranges::remove_if(peers.list, [&](const PeerWithReaction &p) {
 					const auto peer = owner.peerLoaded(p.peerWithDate.peer);
@@ -733,7 +734,7 @@ QString FormatReadDate(TimeId date, const QDateTime &now) {
 	const auto parsed = base::unixtime::parse(date);
 	const auto readDate = parsed.date();
 	const auto nowDate = now.date();
-	const auto &settings = AyuSettings::getInstance();
+	const auto &settings = WhiteSettings::getInstance();
 
 	if (readDate.year() < nowDate.year()) {
 		return tr::lng_mediaview_date_time(

@@ -18,6 +18,7 @@
 namespace White::Ui::Net {
 namespace {
 
+constexpr auto kStallMs = 1500;
 constexpr auto kMaxReplyBytes = qint64(8 * 1024 * 1024);
 
 QMutex &RoutesMutex() {
@@ -98,6 +99,17 @@ Attempt Run(const Request &request, const QNetworkProxy &proxy) {
 			reply->abort();
 		}
 	});
+	auto stall = QTimer();
+	stall.setSingleShot(true);
+	if (request.partial) {
+		QObject::connect(&stall, &QTimer::timeout, &loop, [&] {
+			timer.stop();
+			loop.quit();
+		});
+		QObject::connect(reply, &QNetworkReply::readyRead, &stall, [&] {
+			stall.start(kStallMs);
+		});
+	}
 	timer.start(request.timeoutMs);
 	loop.exec();
 	const auto timedOut = !timer.isActive();
@@ -108,7 +120,10 @@ Attempt Run(const Request &request, const QNetworkProxy &proxy) {
 	auto result = Attempt();
 	const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute);
 	result.serverAnswered = !timedOut && status.isValid();
-	if (timedOut) {
+	if (timedOut && request.partial && reply->bytesAvailable() > 0) {
+		result.ok = true;
+		result.data = reply->readAll();
+	} else if (timedOut) {
 		result.error = u"timeout"_q;
 	} else if (reply->error() != QNetworkReply::NoError) {
 		result.error = reply->errorString();

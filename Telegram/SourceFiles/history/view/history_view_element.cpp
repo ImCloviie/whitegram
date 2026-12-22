@@ -84,6 +84,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_groups.h"
 #include "white/white_settings.h"
 #include "white/features/message_shot/message_shot.h"
+#include "white/features/mini_games/mini_games_invite.h"
 #include "white/utils/telegram_helpers.h"
 #include "styles/style_white_styles.h"
 
@@ -1853,6 +1854,10 @@ void Element::refreshMedia(Element *replacing) {
 	const auto item = data();
 	if (!item->computeUnavailableReason().isEmpty()) {
 		_media = nullptr;
+		return;
+	}
+	if (auto card = WhiteFeatures::MiniGames::TryCreateInviteMedia(this)) {
+		_media = std::move(card);
 		return;
 	}
 	if (const auto media = item->media()) {

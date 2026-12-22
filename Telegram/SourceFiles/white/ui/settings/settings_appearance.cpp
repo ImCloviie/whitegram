@@ -14,6 +14,7 @@
 #include "white/ui/settings/white_builder.h"
 #include "white/ui/settings/settings_white_utils.h"
 #include "white/ui/settings/settings_main.h"
+#include "white/features/mini_games/mini_games_panel.h"
 #include "inline_bots/bot_attach_web_view.h"
 #include "main/main_session.h"
 #include "settings/settings_builder.h"
@@ -385,7 +386,30 @@ void BuildDrawerElements(SectionBuilder &builder, WhiteSectionBuilder &white) {
 		.setter = &WhiteSettings::setShowPrivacyBlurToggleInDrawer,
 		.icon = { &st::menuIconSpoiler },
 	});
+	white.addSettingToggle({
+		.id = u"whitegram/showMiniGamesInDrawer"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Мини-игры"),
+			QString("Mini-games")),
+		.getter = &WhiteSettings::showMiniGamesInDrawer,
+		.setter = &WhiteSettings::setShowMiniGamesInDrawer,
+		.icon = { &st::menuIconBot },
+	});
 
+	builder.addSkip();
+	builder.addButton({
+		.id = u"whitegram/miniGamesAppearance"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Оформление мини-игр"),
+			QString("Mini-games appearance")),
+		.icon = { &st::menuIconChangeColors },
+		.onClick = [=] {
+			// A box: it opens above the settings, the page stays.
+			if (controller) {
+				WhiteFeatures::MiniGames::ShowAppearance(controller);
+			}
+		},
+	});
 	builder.addSkip();
 }
 

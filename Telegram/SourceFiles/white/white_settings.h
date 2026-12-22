@@ -1610,6 +1610,9 @@ public:
   [[nodiscard]] bool showPrivacyBlurToggleInDrawer() const {
     return _showPrivacyBlurToggleInDrawer.current();
   }
+  [[nodiscard]] bool showMiniGamesInDrawer() const {
+    return _showMiniGamesInDrawer.current();
+  }
 
   [[nodiscard]] bool showCryptoInDrawer() const {
     return _showCryptoInDrawer.current();
@@ -1678,6 +1681,7 @@ public:
   void setPrivacyBlurOnShare(bool val);
   void setPrivacyBlurCaptureOnly(bool val);
   void setShowPrivacyBlurToggleInDrawer(bool val);
+  void setShowMiniGamesInDrawer(bool val);
 
   void setShowCryptoInDrawer(bool val);
   void setShowSendBotInDrawer(bool val);
@@ -2090,6 +2094,7 @@ private:
   // Test: sharp copy for the user in a window hidden from capture.
   rpl::variable<bool> _privacyBlurCaptureOnly = false;
   rpl::variable<bool> _showPrivacyBlurToggleInDrawer = true;
+  rpl::variable<bool> _showMiniGamesInDrawer = true;
 
   rpl::variable<bool> _showCryptoInDrawer = true;
   rpl::variable<bool> _showSendBotInDrawer = false;

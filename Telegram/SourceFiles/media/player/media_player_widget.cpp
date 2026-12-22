@@ -38,6 +38,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_session_controller.h"
 #include "white/features/eye_background/eye_background.h"
 #include "white/features/glass_effect/glass_effect.h"
+#include "white/features/music/voice_volume.h"
 
 #include "styles/style_media_player.h"
 
@@ -134,14 +135,13 @@ Widget::Widget(
 
 	updateVolumeToggleIcon();
 	_volumeToggle->setClickedCallback([=] {
-		const auto volume = (Core::App().settings().songVolume() > 0)
+		const auto volume = (Whitegram::Music::PlayerVolume(_type) > 0)
 			? 0.
-			: Core::App().settings().rememberedSongVolume();
-		Core::App().settings().setSongVolume(volume);
+			: Whitegram::Music::RememberedPlayerVolume(_type);
+		Whitegram::Music::SetPlayerVolume(_type, volume);
 		Core::App().saveSettingsDelayed();
-		mixer()->setSongVolume(volume);
 	});
-	Core::App().settings().songVolumeChanges(
+	Whitegram::Music::PlayerVolumeChanges(
 	) | rpl::on_next([=] {
 		updateVolumeToggleIcon();
 	}, lifetime());
@@ -205,7 +205,8 @@ Widget::Widget(
 		handleSongUpdate(state);
 	}, lifetime());
 
-	PrepareVolumeDropdown(_volume.get(), controller, _volumeToggle->events(
+	auto type = _typeChanges.events_starting_with_copy(_type);
+	PrepareVolumeDropdown(_volume.get(), controller, std::move(type), _volumeToggle->events(
 	) | rpl::filter([=](not_null<QEvent*> e) {
 		return (e->type() == QEvent::Wheel);
 	}) | rpl::map([=](not_null<QEvent*> e) {
@@ -317,8 +318,8 @@ void Widget::setupRightControls() {
 }
 
 void Widget::updateVolumeToggleIcon() {
-	_volumeToggle->setIconOverride([] {
-		const auto volume = Core::App().settings().songVolume();
+	_volumeToggle->setIconOverride([&] {
+		const auto volume = Whitegram::Music::PlayerVolume(_type);
 		return (volume == 0.)
 			? &st::mediaPlayerVolumeIcon0
 			: (volume < 0.66)
@@ -687,6 +688,8 @@ void Widget::updateControlsVisibility() {
 void Widget::setType(AudioMsgId::Type type) {
 	if (_type != type) {
 		_type = type;
+		_typeChanges.fire_copy(type);
+		updateVolumeToggleIcon();
 		handleSongChange();
 		updateControlsVisibility();
 		updateLabelsGeometry();

@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "white/ui/components/music_page.h"
 
 #include "white/features/music/ytdlp.h"
+#include "white/ui/components/karaoke_editor.h"
 #include "white/ui/components/lyrics_window.h"
 #include "white/ui/components/music_island.h"
 #include "base/event_filter.h"
@@ -34,6 +35,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_menu_icons.h"
 #include "styles/style_widgets.h"
 
+#include <QtCore/QFile>
 #include <QtGui/QDesktopServices>
 #include <QtGui/QPainterPath>
 #include <QtWidgets/QLineEdit>
@@ -52,11 +54,12 @@ constexpr auto kScrollDuration = crl::time(160);
 constexpr auto kHomeRows = 8;
 constexpr auto kHomeCards = 4;
 
-const auto kNavLabels = std::array<const char*, 4>{
+const auto kNavLabels = std::array<const char*, 5>{
 	"Главная",
 	"Поиск",
 	"Библиотека",
 	"Плейлисты",
+	"Пресеты",
 };
 const auto kChipLabels = std::array<const char*, 6>{
 	"Все",
@@ -296,6 +299,15 @@ MusicPage::MusicPage(
 		*shownError = error;
 	}, lifetime());
 
+	KaraokePresetsChanges() | rpl::on_next([=] {
+		refreshPresets();
+	}, lifetime());
+	StyleChanges() | rpl::on_next([=] {
+		if (_section == Section::Presets) {
+			repaintPage();
+		}
+	}, lifetime());
+
 	Media::Player::instance()->updatedNotifier(
 	) | rpl::on_next([=](const Media::Player::TrackState &) {
 		if (stripHeight() > 0.) {
@@ -369,6 +381,8 @@ void MusicPage::disappear() {
 	opened.erase(ranges::remove_if(opened, [&](const QPointer<MusicPage> &page) {
 		return !page || (page.data() == this);
 	}), end(opened));
+	// Qt hands the focus of a hidden widget to the chats search field.
+	_controller->content()->setInnerFocus();
 	_searchField->hide();
 	_menu = nullptr;
 	_showAnimation.start([=] {
@@ -398,6 +412,8 @@ void MusicPage::setSection(Section section, const QString &playlistId) {
 	scrollTo(0., false);
 	if (section == Section::Playlists || section == Section::Playlist) {
 		Library::Instance().load(_session);
+	} else if (section == Section::Presets) {
+		refreshPresets();
 	}
 	updateSearchField();
 	if (section == Section::Search) {
@@ -762,6 +778,7 @@ void MusicPage::paintFrame(QPainter &p) {
 				Utf("Сохраняются в вашем аккаунте Whitegram")),
 			-1);
 		break;
+	case Section::Presets: bottom = paintPresets(p, top - scrollValue()); break;
 	case Section::Playlist: bottom = paintPlaylist(p, top - scrollValue()); break;
 	}
 	p.restore();
@@ -890,6 +907,11 @@ void MusicPage::paintNavIcon(QPainter &p, int index, QRectF rect, QColor color) 
 		p.drawLine(QPointF(x + s * 0.2, y + s * 0.14), QPointF(x + s * 0.2, y + s * 0.86));
 		p.drawLine(QPointF(x + s * 0.42, y + s * 0.14), QPointF(x + s * 0.42, y + s * 0.86));
 		p.drawLine(QPointF(x + s * 0.62, y + s * 0.18), QPointF(x + s * 0.84, y + s * 0.84));
+		break;
+	case 4:
+		p.drawRoundedRect(QRectF(x + s * 0.12, y + s * 0.18, s * 0.76, s * 0.64), s * 0.14, s * 0.14);
+		p.drawLine(QPointF(x + s * 0.28, y + s * 0.40), QPointF(x + s * 0.72, y + s * 0.40));
+		p.drawLine(QPointF(x + s * 0.28, y + s * 0.60), QPointF(x + s * 0.54, y + s * 0.60));
 		break;
 	default:
 		p.drawLine(QPointF(x + s * 0.12, y + s * 0.24), QPointF(x + s * 0.7, y + s * 0.24));
@@ -1185,6 +1207,61 @@ double MusicPage::paintPlaylist(QPainter &p, double top) {
 		return top + 72 * u;
 	}
 	return paintRows(p, _paintedTracks, top);
+}
+
+double MusicPage::paintPresets(QPainter &p, double top) {
+	const auto u = Unit();
+	top = paintTitle(
+		p,
+		top,
+		Utf("Пресеты караоке"),
+		Utf("Вид экрана караоке. Свой собирается в редакторе, музыка для него не нужна"));
+	const auto left = railWidth() + 40 * u;
+	auto next = paintPill(p, QPointF(left, top), Utf("Открыть редактор"), true, Action::EditKaraoke) + 8 * u;
+	next = paintPill(p, QPointF(next, top), Utf("Сохранить текущий вид"), false, Action::SavePreset) + 8 * u;
+	paintPill(p, QPointF(next, top), Utf("Импорт из файла"), false, Action::ImportPreset);
+	top += 60 * u;
+
+	const auto available = width() - left - 40 * u;
+	const auto card = 248 * u;
+	const auto gap = 20 * u;
+	const auto columns = std::max(1, int((available + gap) / (card + gap)));
+	const auto picture = card * 9 / 16;
+	const auto cardHeight = picture + 56 * u;
+	const auto &current = Style();
+	for (auto i = 0; i != int(_presets.size()); ++i) {
+		const auto &[path, preset] = _presets[i];
+		const auto x = left + (i % columns) * (card + gap);
+		const auto y = top + (i / columns) * (cardHeight + gap);
+		const auto hovered = (_hover.action == Action::Preset && _hover.index == i);
+		const auto chosen = (AppliedKaraokePreset(current, preset.style) == current);
+		const auto art = QRectF(x, y, card, picture).translated(0, hovered ? -3 * u : 0.);
+		PaintKaraokePreview(p, preset.style, art, 14 * u);
+		if (chosen || hovered) {
+			p.setPen(QPen(WhiteColor(chosen ? 230 : 70), (chosen ? 2. : 1.) * u));
+			p.setBrush(Qt::NoBrush);
+			p.drawRoundedRect(art, 14 * u, 14 * u);
+		}
+		p.setPen(WhiteColor(240));
+		p.setFont(font(14., QFont::DemiBold));
+		p.drawText(
+			QRectF(x, y + picture + 10 * u, card, 20 * u),
+			Qt::AlignLeft,
+			QFontMetrics(p.font()).elidedText(preset.name, Qt::ElideRight, int(card)));
+		p.setPen(WhiteColor(130));
+		p.setFont(font(12.));
+		p.drawText(
+			QRectF(x, y + picture + 32 * u, card, 18 * u),
+			Qt::AlignLeft,
+			chosen
+				? Utf("Сейчас")
+				: path.isEmpty()
+				? Utf("Готовый")
+				: Utf("Мой · правая кнопка — действия"));
+		addHit(QRectF(x, y, card, cardHeight), Action::Preset, i);
+	}
+	const auto rows = (int(_presets.size()) + columns - 1) / columns;
+	return top + rows * (cardHeight + gap);
 }
 
 double MusicPage::paintPill(
@@ -1578,6 +1655,8 @@ void MusicPage::mousePressEvent(QMouseEvent *e) {
 			|| hit.action == Action::RowLink
 			|| hit.action == Action::RowMore) {
 			showTrackMenu(hit.index);
+		} else if (hit.action == Action::Preset) {
+			showPresetMenu(hit.index);
 		}
 		return;
 	} else if (e->button() == Qt::LeftButton) {
@@ -1595,7 +1674,8 @@ void MusicPage::keyPressEvent(QKeyEvent *e) {
 	} else if (e->matches(QKeySequence::Find)) {
 		setSection(Section::Search);
 	} else {
-		RpWidget::keyPressEvent(e);
+		// An unhandled key would reach the chats and start a search.
+		e->accept();
 	}
 }
 
@@ -1679,6 +1759,26 @@ void MusicPage::activate(const Hit &hit) {
 		break;
 	case Action::Retry: runSearch(); break;
 	case Action::InstallYtDlp: YtDlp::Install(); break;
+	case Action::Preset:
+		if (hit.index >= 0 && hit.index < int(_presets.size())) {
+			applyPreset(_presets[hit.index].preset);
+		}
+		break;
+	case Action::EditKaraoke: ShowKaraokeEditor(_controller); break;
+	case Action::SavePreset:
+		askTitle(Utf("Сохранить вид караоке"), QString(), crl::guard(this, [=](QString title) {
+			if (SaveKaraokePreset(KaraokePresetsFolder(), { title, Style() }).isEmpty()) {
+				Ui::Toast::Show(this, Utf("Не удалось записать пресет."));
+			}
+			refreshPresets();
+		}));
+		break;
+	case Action::ImportPreset:
+		ImportKaraokePreset(this, crl::guard(this, [=](KaraokePresetFile file) {
+			applyPreset(file.preset);
+			refreshPresets();
+		}));
+		break;
 	case Action::NowPrevious: player->previous(type); break;
 	case Action::NowPlay: player->playPause(type); break;
 	case Action::NowNext: player->next(type); break;
@@ -1746,6 +1846,58 @@ void MusicPage::showTrackMenu(int index) {
 			OpenLink(track.permalink);
 		}, &st::menuIconShare);
 	}
+	_menu->popup(QCursor::pos());
+}
+
+void MusicPage::refreshPresets() {
+	_presets.clear();
+	for (auto &preset : BuiltinKaraokePresets()) {
+		_presets.push_back({ QString(), std::move(preset) });
+	}
+	for (auto &file : LoadKaraokePresets(KaraokePresetsFolder())) {
+		_presets.push_back(std::move(file));
+	}
+	repaintPage();
+}
+
+void MusicPage::applyPreset(const KaraokePreset &preset) {
+	SetStyle(AppliedKaraokePreset(Style(), preset.style));
+	Ui::Toast::Show(this, Utf("Вид караоке: «") + preset.name + Utf("»"));
+}
+
+void MusicPage::showPresetMenu(int index) {
+	if (index < 0 || index >= int(_presets.size()) || _presets[index].path.isEmpty()) {
+		return;
+	}
+	const auto file = _presets[index];
+	_menu = base::make_unique_q<Ui::PopupMenu>(this, st::popupMenuWithIcons);
+	_menu->addAction(Utf("Включить"), [=] {
+		applyPreset(file.preset);
+	}, &st::menuIconSelect);
+	_menu->addAction(Utf("Переименовать"), [=] {
+		askTitle(Utf("Переименовать пресет"), file.preset.name, crl::guard(this, [=](QString title) {
+			if (SaveKaraokePreset(KaraokePresetsFolder(), { title, file.preset.style }, file.path).isEmpty()) {
+				Ui::Toast::Show(this, Utf("Не удалось записать пресет."));
+			}
+			refreshPresets();
+		}));
+	}, &st::menuIconEdit);
+	_menu->addAction(Utf("Экспорт в файл…"), [=] {
+		ExportKaraokePreset(this, file.preset);
+	}, &st::menuIconExport);
+	_menu->addAction(Utf("Удалить"), [=] {
+		_controller->show(Ui::MakeConfirmBox({
+			.text = Utf("Удалить пресет «") + file.preset.name + Utf("»?"),
+			.confirmed = crl::guard(this, [=](Fn<void()> close) {
+				if (!QFile::remove(file.path)) {
+					Ui::Toast::Show(this, Utf("Не удалось удалить файл пресета."));
+				}
+				refreshPresets();
+				close();
+			}),
+			.confirmText = Utf("Удалить"),
+		}));
+	}, &st::menuIconDelete);
 	_menu->popup(QCursor::pos());
 }
 

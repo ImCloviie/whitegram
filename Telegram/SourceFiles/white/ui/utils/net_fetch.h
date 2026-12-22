@@ -17,6 +17,8 @@ struct Request {
 	QString userAgent;
 	std::vector<std::pair<QByteArray, QByteArray>> headers;
 	int timeoutMs = 7000;
+	// Some networks freeze a long answer halfway: then what has arrived is returned instead of nothing.
+	bool partial = false;
 };
 
 // Blocking: call from a worker thread; falls back past the app proxy on network failures.

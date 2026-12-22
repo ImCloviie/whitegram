@@ -21,6 +21,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/media_common.h"
 #include "ui/chat/attach/attach_prepare.h"
 #include "webrtc/webrtc_environment.h"
+#include "white/features/music/voice_volume.h"
 
 #include <al.h>
 #include <alc.h>
@@ -252,7 +253,7 @@ float64 ComputeVolume(AudioMsgId::Type type) {
 	const auto gain = [&] {
 		switch (type) {
 		case AudioMsgId::Type::Voice:
-			return VolumeMultiplierAll * mixer()->getSongVolume();
+			return VolumeMultiplierAll * Whitegram::Music::VoiceVolume();
 		case AudioMsgId::Type::Song:
 			return VolumeMultiplierSong * mixer()->getSongVolume();
 		case AudioMsgId::Type::Video: return mixer()->getVideoVolume();
@@ -472,7 +473,9 @@ Mixer::Mixer(not_null<Audio::Instance*> instance)
 	connect(this, SIGNAL(unsuppressSong()), _fader, SLOT(onUnsuppressSong()));
 	connect(this, SIGNAL(suppressAll(qint64)), _fader, SLOT(onSuppressAll(qint64)));
 
-	Core::App().settings().songVolumeChanges(
+	rpl::merge(
+		Core::App().settings().songVolumeChanges() | rpl::to_empty,
+		Whitegram::Music::VoiceVolumeChanges()
 	) | rpl::on_next([=] {
 		InvokeQueued(_fader, [fader = _fader] {
 			fader->songVolumeChanged();
@@ -674,6 +677,7 @@ void Mixer::play(
 	Expects(audio.externalPlayId() != 0);
 
 	setSongVolume(Core::App().settings().songVolume());
+	Whitegram::Music::LoadVoiceVolume();
 	setVideoVolume(Core::App().settings().videoVolume());
 
 	auto type = audio.type();

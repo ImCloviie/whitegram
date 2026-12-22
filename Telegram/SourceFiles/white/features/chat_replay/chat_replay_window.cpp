@@ -3,22 +3,30 @@
 #include "white/features/chat_replay/chat_replay_window.h"
 
 #include "core/file_utilities.h"
+#include "data/data_forum_topic.h"
 #include "data/data_peer.h"
+#include "data/data_session.h"
 #include "data/data_thread.h"
 #include "history/history.h"
 #include "history/history_item.h"
 #include "lang/lang_instance.h"
 #include "lang_auto.h"
+#include "main/main_account.h"
+#include "main/main_session.h"
 #include "settings/settings_common.h"
+#include "ui/boxes/calendar_box.h"
 #include "ui/effects/animations.h"
 #include "ui/layers/box_content.h"
+#include "ui/layers/show.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/continuous_sliders.h"
 #include "ui/widgets/labels.h"
+#include "ui/wrap/slide_wrap.h"
 #include "ui/wrap/vertical_layout.h"
 #include "ui/painter.h"
 #include "ui/vertical_list.h"
 #include "white/features/chat_replay/chat_replay_export.h"
+#include "white/features/chat_replay/chat_replay_loader.h"
 #include "white/features/chat_replay/chat_replay_painter.h"
 #include "white/features/chat_replay/chat_replay_source.h"
 #include "white/features/privacy_blur/privacy_blur.h"
@@ -35,6 +43,7 @@ namespace {
 
 constexpr auto kFromLimit = 40;
 constexpr auto kLastLimit = 30;
+constexpr auto kRangeLimit = 100;
 constexpr auto kVideoWidth = 1080;
 constexpr auto kPreviewHeight = 440;
 constexpr auto kFps = 30;
@@ -109,9 +118,77 @@ constexpr auto kSpeeds = std::array{ 1, 2, 4 };
 	return locale.toString(date, u"d MMMM, HH:mm"_q);
 }
 
+[[nodiscard]] QDate DateOf(TimeId at) {
+	return QDateTime::fromSecsSinceEpoch(at).date();
+}
+
+[[nodiscard]] QString Day(TimeId at, bool ru) {
+	const auto locale = QLocale(ru ? QLocale::Russian : QLocale::English);
+	return locale.toString(DateOf(at), u"d MMMM yyyy"_q);
+}
+
+[[nodiscard]] QString PresetText(Preset preset, bool ru) {
+	switch (preset) {
+	case Preset::Today: return Text(ru, "Сегодня", "Today");
+	case Preset::Week: return Text(ru, "Неделя", "Week");
+	case Preset::Month: return Text(ru, "Месяц", "Month");
+	case Preset::All: break;
+	}
+	return Text(ru, "Весь чат", "Whole chat");
+}
+
+// The line under the replay when a period did not fit or did not load.
+[[nodiscard]] QString RangeNote(
+		const RangeResult &result,
+		int shown,
+		bool ru) {
+	const auto count = Messages(shown, ru);
+	if (!result.error.isEmpty()) {
+		return Text(
+			ru,
+			"Загрузилось не всё (%1): показаны первые %2.",
+			"Not all loaded (%1): showing the first %2."
+		).arg(result.error, count);
+	} else if (result.flood) {
+		return Text(
+			ru,
+			"Telegram ограничил загрузку на %1 с: "
+			"показаны первые %2.",
+			"Telegram limited loading for %1 s: "
+			"showing the first %2."
+		).arg(result.flood).arg(count);
+	} else if (!result.cut) {
+		return QString();
+	} else if (result.total > shown) {
+		return Text(
+			ru,
+			"Показаны первые %1 из %2 в промежутке: сузьте даты, "
+			"чтобы увидеть дальше.",
+			"Showing the first %1 of %2 in the period: narrow "
+			"the dates to see further."
+		).arg(count).arg(result.total);
+	}
+	return Text(
+		ru,
+		"Показаны первые %1, в промежутке есть ещё.",
+		"Showing the first %1, the period has more."
+	).arg(count);
+}
+
+struct Scope {
+	not_null<History*> history;
+	MsgId rootId = 0;
+};
+
+// A supergroup replays with the group it was migrated from.
+[[nodiscard]] Scope ScopeOf(not_null<History*> history, MsgId rootId) {
+	const auto peer = history->peer->migrateToOrMe();
+	return { history->owner().history(peer), rootId };
+}
+
 class ReplayBox final : public Ui::BoxContent {
 public:
-	ReplayBox(QWidget*, not_null<PeerData*> peer, Source source);
+	ReplayBox(QWidget*, Scope scope, Source source);
 	~ReplayBox();
 
 protected:
@@ -123,6 +200,10 @@ private:
 		std::atomic<bool> cancelled = false;
 		int percent = -1;
 	};
+	struct Period {
+		Range range;
+		std::optional<Preset> preset;
+	};
 
 	[[nodiscard]] Look look() const;
 	[[nodiscard]] QSize videoSize() const;
@@ -130,12 +211,23 @@ private:
 	void setupPreview(not_null<Ui::VerticalLayout*> content);
 	void layoutPreview(int width);
 	void setupControls(not_null<Ui::VerticalLayout*> content);
+	void setupRange(not_null<Ui::VerticalLayout*> content);
+	void setupPresets(not_null<Ui::VerticalLayout*> content);
 	void setupToggles(not_null<Ui::VerticalLayout*> content);
+	void setupHistoryToggle(not_null<Ui::VerticalLayout*> content);
 	void addToggle(
 		not_null<Ui::VerticalLayout*> content,
 		QString text,
 		bool *value);
 	void rebuild();
+	void applySource();
+	[[nodiscard]] QString historyText() const;
+	void refreshPeriod();
+	void chooseDate(bool from);
+	void applyRange(Range range, std::optional<Preset> preset);
+	void showLoading(RangeProgress progress);
+	void applyLoaded(RangeResult result);
+	void cancelLoading();
 	void refreshButtons();
 	void togglePlay();
 	void seek(crl::time now);
@@ -147,9 +239,11 @@ private:
 	void paintPreview();
 	void paintPlay();
 	void paintSpeed();
+	void paintChip(not_null<Ui::AbstractButton*> chip, Preset preset);
 
+	const Scope _scope;
 	const not_null<PeerData*> _peer;
-	const Source _source;
+	Source _source;
 	const bool _ru = false;
 	QImage _avatar;
 	bool _hideNames = true;
@@ -171,19 +265,33 @@ private:
 	bool _playing = true;
 	bool _seeking = false;
 	std::shared_ptr<Export> _export;
+	Period _shown;
+	Period _period;
+	QString _rangeNote;
+	std::unique_ptr<RangeLoader> _loader;
+	std::vector<not_null<Ui::AbstractButton*>> _chips;
+	rpl::variable<QString> _fromText;
+	rpl::variable<QString> _tillText;
+	rpl::variable<QString> _historyText;
+	rpl::variable<bool> _historyOn;
+	rpl::variable<bool> _historyShown;
 
 };
 
-ReplayBox::ReplayBox(QWidget*, not_null<PeerData*> peer, Source source)
-: _peer(peer)
+ReplayBox::ReplayBox(QWidget*, Scope scope, Source source)
+: _scope(scope)
+, _peer(scope.history->peer)
 , _source(std::move(source))
 , _ru(Ru()) {
-	// Someone else's deleted or edited text is shown only after a click.
-	_history = _source.anyHistory && !_source.theirHistory;
 	_peer->loadUserpic();
 	auto view = _peer->createUserpicView();
 	_avatar = PeerData::GenerateUserpicImage(_peer, view, 256);
-	_painter = std::make_unique<Painter>(_source.messages, look());
+	const auto &messages = _source.messages;
+	const auto first = TimeId(messages.front().sent / 1000);
+	const auto last = TimeId(messages.back().sent / 1000);
+	_shown = _period = { DaysRange(DateOf(first), DateOf(last)) };
+	refreshPeriod();
+	applySource();
 	_animation.init([=](crl::time now) { tick(now); });
 }
 
@@ -241,6 +349,9 @@ QString ReplayBox::summary() const {
 			"down and open again.");
 		result += '\n' + cut;
 	}
+	if (!_rangeNote.isEmpty()) {
+		result += '\n' + _rangeNote;
+	}
 	return result;
 }
 
@@ -258,8 +369,15 @@ void ReplayBox::prepare() {
 			st::boxDividerLabel),
 		st::boxRowPadding);
 	_status = summary();
+	setupRange(content);
 	setupToggles(content);
 	setInnerWidget(std::move(owned));
+	// Requests belong to this session: stop them before it goes away.
+	_peer->session().account().sessionChanges(
+	) | rpl::on_next([=](Main::Session*) {
+		_loader = nullptr;
+		closeBox();
+	}, lifetime());
 	setDimensionsToContent(st::boxWideWidth, content);
 	refreshButtons();
 	_animation.start();
@@ -359,26 +477,245 @@ void ReplayBox::setupToggles(not_null<Ui::VerticalLayout*> content) {
 		content,
 		Text(_ru, "Размыть медиа", "Blur media"),
 		&_blurMedia);
-	if (_source.anyHistory) {
-		const auto changed = [](const Message &message) {
-			const auto edited = (message.texts.size() > 1);
-			return !message.out && (message.deleted || edited);
-		};
-		const auto &messages = _source.messages;
-		const auto theirs = ranges::count_if(messages, changed);
-		auto text = Text(
-			_ru,
-			"Показывать удалённые и правки",
-			"Show deleted and edited");
-		if (theirs) {
-			text += Text(_ru, " (чужих: ", " (others': ")
-				+ QString::number(theirs)
-				+ ')';
-		}
-		addToggle(content, text, &_history);
-	}
+	setupHistoryToggle(content);
 	addToggle(content, Text(_ru, "Квадрат 1:1", "Square 1:1"), &_square);
 	Ui::AddSkip(content);
+}
+
+void ReplayBox::setupHistoryToggle(not_null<Ui::VerticalLayout*> content) {
+	const auto wrap = content->add(
+		object_ptr<Ui::SlideWrap<Ui::VerticalLayout>>(
+			content,
+			object_ptr<Ui::VerticalLayout>(content)));
+	const auto inner = wrap->entity();
+	Settings::AddButtonWithIcon(
+		inner,
+		_historyText.value(),
+		st::settingsButtonNoIcon
+	)->toggleOn(_historyOn.value())->toggledValue(
+	) | rpl::skip(1) | rpl::on_next([=](bool toggled) {
+		if (_history != toggled) {
+			_history = toggled;
+			rebuild();
+		}
+	}, inner->lifetime());
+	wrap->toggleOn(_historyShown.value());
+}
+
+QString ReplayBox::historyText() const {
+	const auto changed = [](const Message &message) {
+		const auto edited = (message.texts.size() > 1);
+		return !message.out && (message.deleted || edited);
+	};
+	const auto theirs = ranges::count_if(_source.messages, changed);
+	auto result = Text(
+		_ru,
+		"Показывать удалённые и правки",
+		"Show deleted and edited");
+	if (theirs) {
+		result += Text(_ru, " (чужих: ", " (others': ")
+			+ QString::number(theirs)
+			+ ')';
+	}
+	return result;
+}
+
+void ReplayBox::setupRange(not_null<Ui::VerticalLayout*> content) {
+	Ui::AddSkip(content);
+	Ui::AddSubsectionTitle(
+		content,
+		rpl::single(Text(_ru, "Промежуток", "Period")));
+	if (!CanLoadRange(_peer)) {
+		content->add(
+			object_ptr<Ui::FlatLabel>(
+				content,
+				Text(
+					_ru,
+					"Нет доступа к истории чата: "
+					"промежуток не выбрать.",
+					"No access to the chat history: "
+					"no period to pick."),
+				st::boxDividerLabel),
+			st::boxRowPadding);
+		return;
+	}
+	setupPresets(content);
+	const auto add = [&](QString text, rpl::producer<QString> value) {
+		return Settings::AddButtonWithLabel(
+			content,
+			rpl::single(std::move(text)),
+			std::move(value),
+			st::settingsButtonNoIcon);
+	};
+	const auto from = add(Text(_ru, "С", "From"), _fromText.value());
+	from->setClickedCallback([=] { chooseDate(true); });
+	const auto till = add(Text(_ru, "По", "Till"), _tillText.value());
+	till->setClickedCallback([=] { chooseDate(false); });
+}
+
+void ReplayBox::setupPresets(not_null<Ui::VerticalLayout*> content) {
+	const auto skip = st::boxRowPadding.left();
+	const auto height = st::normalFont->height * 2;
+	const auto row = content->add(object_ptr<Ui::RpWidget>(content));
+	row->resize(st::boxWideWidth, height + skip / 2);
+	const auto presets = {
+		Preset::Today,
+		Preset::Week,
+		Preset::Month,
+		Preset::All,
+	};
+	for (const auto preset : presets) {
+		const auto chip = Ui::CreateChild<Ui::AbstractButton>(row);
+		chip->setClickedCallback([=] {
+			const auto today = QDate::currentDate();
+			applyRange(PresetRange(preset, today), preset);
+		});
+		chip->paintRequest() | rpl::on_next([=] {
+			paintChip(chip, preset);
+		}, chip->lifetime());
+		_chips.push_back(chip);
+	}
+	row->widthValue() | rpl::on_next([=](int width) {
+		const auto count = int(_chips.size());
+		const auto gap = skip / 2;
+		const auto free = width - 2 * skip - (count - 1) * gap;
+		const auto each = free / count;
+		for (auto i = 0; i != count; ++i) {
+			const auto left = skip + i * (each + gap);
+			_chips[i]->setGeometry(left, 0, each, height);
+		}
+	}, row->lifetime());
+}
+
+void ReplayBox::refreshPeriod() {
+	const auto &range = _period.range;
+	_fromText = range.from
+		? Day(range.from, _ru)
+		: Text(_ru, "начало чата", "the chat start");
+	_tillText = Day(range.till, _ru);
+	for (const auto &chip : _chips) {
+		chip->update();
+	}
+}
+
+void ReplayBox::chooseDate(bool from) {
+	const auto today = QDate::currentDate();
+	const auto at = from ? _period.range.from : _period.range.till;
+	const auto current = at ? DateOf(at) : today;
+	const auto callback = [=](QDate date, Fn<void()> close) {
+		const auto day = DaysRange(date, date);
+		auto range = _period.range;
+		if (from) {
+			range.from = day.from;
+			range.till = std::max(range.till, day.till);
+		} else {
+			range.till = day.till;
+			range.from = std::min(range.from, day.from);
+		}
+		close();
+		applyRange(range, std::nullopt);
+	};
+	uiShow()->showBox(Box<Ui::CalendarBox>(Ui::CalendarBoxArgs{
+		.month = current,
+		.highlighted = current,
+		.callback = crl::guard(this, callback),
+		.maxDate = today,
+	}));
+}
+
+void ReplayBox::applyRange(Range range, std::optional<Preset> preset) {
+	if (_export) {
+		return;
+	}
+	_period = { range, preset };
+	refreshPeriod();
+	_loader = std::make_unique<RangeLoader>(
+		_scope.history,
+		_scope.rootId,
+		range,
+		kRangeLimit,
+		[=](RangeProgress progress) { showLoading(progress); },
+		[=](RangeResult result) { applyLoaded(std::move(result)); });
+	showLoading({});
+	refreshButtons();
+}
+
+void ReplayBox::showLoading(RangeProgress progress) {
+	auto text = Text(_ru, "Загружаю сообщения…", "Loading messages…");
+	if (progress.found) {
+		const auto found = std::min(progress.found, kRangeLimit);
+		text += ' ' + QString::number(found);
+	}
+	if (progress.wait) {
+		const auto wait = Text(
+			_ru,
+			"Telegram просит подождать %1 с.",
+			"Telegram asks to wait %1 s.");
+		text += ' ' + wait.arg(progress.wait);
+	}
+	_status = text;
+}
+
+void ReplayBox::applyLoaded(RangeResult result) {
+	_loader = nullptr;
+	const auto owner = &_scope.history->owner();
+	auto items = std::vector<not_null<HistoryItem*>>();
+	for (const auto &id : result.ids) {
+		if (const auto item = owner->message(id)) {
+			items.push_back(item);
+		}
+	}
+	if (items.empty()) {
+		// Nothing to show: keep the replay and its period.
+		auto reason = Text(
+			_ru,
+			"За этот промежуток сообщений нет.",
+			"There are no messages in this period.");
+		if (!result.error.isEmpty()) {
+			const auto failed = Text(
+				_ru,
+				"Не удалось загрузить промежуток: %1",
+				"Could not load the period: %1");
+			reason = failed.arg(result.error);
+		} else if (result.flood) {
+			const auto wait = Text(
+				_ru,
+				"Telegram просит подождать %1 с.",
+				"Telegram asks to wait %1 s.");
+			reason = wait.arg(result.flood);
+		}
+		cancelLoading();
+		showToast(reason);
+		return;
+	}
+	const auto shown = int(items.size());
+	_source = CollectRange(std::move(items));
+	_shown = _period;
+	_rangeNote = RangeNote(result, shown, _ru);
+	applySource();
+	_status = summary();
+	refreshButtons();
+}
+
+void ReplayBox::cancelLoading() {
+	_loader = nullptr;
+	_period = _shown;
+	refreshPeriod();
+	_status = summary();
+	refreshButtons();
+}
+
+void ReplayBox::applySource() {
+	// Someone else's deleted or edited text is shown only after a click.
+	_history = _source.anyHistory && !_source.theirHistory;
+	_historyText = historyText();
+	_historyShown = _source.anyHistory;
+	_historyOn = _history;
+	_now = 0;
+	_painter = std::make_unique<Painter>(_source.messages, look());
+	if (_preview) {
+		_preview->update();
+	}
 }
 
 void ReplayBox::rebuild() {
@@ -396,6 +733,17 @@ void ReplayBox::refreshButtons() {
 				_export->cancelled = true;
 			}
 		});
+		return;
+	} else if (_loader) {
+		const auto stop = [=] {
+			crl::on_main(this, [=] { cancelLoading(); });
+		};
+		const auto label = Text(
+			_ru,
+			"Остановить загрузку",
+			"Stop loading");
+		addButton(rpl::single(label), stop);
+		addButton(tr::lng_close(), [=] { closeBox(); });
 		return;
 	}
 	addButton(
@@ -558,6 +906,26 @@ void ReplayBox::paintSpeed() {
 	p.drawText(_speed->rect(), Qt::AlignCenter, text);
 }
 
+void ReplayBox::paintChip(
+		not_null<Ui::AbstractButton*> chip,
+		Preset preset) {
+	auto p = QPainter(chip);
+	auto hq = PainterHighQualityEnabler(p);
+	const auto active = (_period.preset == preset);
+	const auto rect = chip->rect();
+	const auto radius = rect.height() / 2.;
+	p.setPen(Qt::NoPen);
+	p.setBrush(active
+		? st::activeButtonBg
+		: chip->isOver()
+		? st::windowBgRipple
+		: st::windowBgOver);
+	p.drawRoundedRect(rect, radius, radius);
+	p.setFont(active ? st::semiboldFont : st::normalFont);
+	p.setPen(active ? st::activeButtonFg : st::windowFg);
+	p.drawText(rect, Qt::AlignCenter, PresetText(preset, _ru));
+}
+
 void ReplayBox::keyPressEvent(QKeyEvent *e) {
 	switch (e->key()) {
 	case Qt::Key_Space: togglePlay(); return;
@@ -569,7 +937,7 @@ void ReplayBox::keyPressEvent(QKeyEvent *e) {
 
 void Show(
 		not_null<Window::SessionController*> window,
-		not_null<PeerData*> peer,
+		Scope scope,
 		Source source) {
 	if (source.messages.empty()) {
 		window->showToast(Text(
@@ -578,7 +946,7 @@ void Show(
 			"No loaded messages to replay."));
 		return;
 	}
-	window->show(Box<ReplayBox>(peer, std::move(source)));
+	window->show(Box<ReplayBox>(scope, std::move(source)));
 }
 
 } // namespace
@@ -586,42 +954,58 @@ void Show(
 void ShowFrom(
 		not_null<Window::SessionController*> window,
 		not_null<HistoryItem*> item) {
-	const auto peer = item->history()->peer;
-	if (const auto topic = item->topic()) {
+	const auto topic = item->topic();
+	const auto rootId = topic ? topic->rootId() : MsgId();
+	const auto scope = ScopeOf(item->history(), rootId);
+	if (topic) {
 		const auto done = [=](Source source) {
-			Show(window, peer, std::move(source));
+			Show(window, scope, std::move(source));
 		};
 		auto &lifetime = window->lifetime();
 		CollectTopic(topic, item, kFromLimit, lifetime, done);
 		return;
 	}
-	Show(window, peer, CollectFrom(item, kFromLimit));
+	Show(window, scope, CollectFrom(item, kFromLimit));
 }
 
 void ShowLast(
 		not_null<Window::SessionController*> window,
 		not_null<Data::Thread*> thread) {
 	const auto history = thread->owningHistory();
-	const auto peer = history->peer;
-	if (const auto topic = thread->asTopic()) {
+	const auto topic = thread->asTopic();
+	const auto rootId = topic ? topic->rootId() : MsgId();
+	const auto scope = ScopeOf(history, rootId);
+	if (topic) {
 		const auto done = [=](Source source) {
-			Show(window, peer, std::move(source));
+			Show(window, scope, std::move(source));
 		};
 		auto &lifetime = window->lifetime();
 		CollectTopic(topic, nullptr, kLastLimit, lifetime, done);
 		return;
 	}
-	Show(window, peer, CollectLast(history, kLastLimit));
+	Show(window, scope, CollectLast(history, kLastLimit));
 }
 
 void ShowItems(
 		not_null<Window::SessionController*> window,
 		std::vector<not_null<HistoryItem*>> items) {
 	if (items.empty()) {
+		window->showToast(Text(
+			Ru(),
+			"Среди выделенных нет сообщений для реплея.",
+			"No messages to replay in the selection."));
 		return;
 	}
-	const auto peer = items.front()->history()->peer;
-	Show(window, peer, CollectItems(std::move(items)));
+	// A selection inside one topic keeps the period to that topic.
+	const auto topic = items.front()->topic();
+	const auto same = [&](not_null<HistoryItem*> item) {
+		return item->topic() == topic;
+	};
+	const auto rootId = (topic && ranges::all_of(items, same))
+		? topic->rootId()
+		: MsgId();
+	const auto scope = ScopeOf(items.front()->history(), rootId);
+	Show(window, scope, CollectItems(std::move(items)));
 }
 
 } // namespace WhiteFeatures::ChatReplay

@@ -27,6 +27,9 @@ bool PaintBehind(
 	QRect area,
 	bool live = false);
 
+// `widget` paints all of itself: no eye under it, and none runs behind it.
+void KeepOut(not_null<QWidget*> widget);
+
 // Layout name of a Windows virtual key; empty when there is none.
 [[nodiscard]] QString KeyName(int key);
 

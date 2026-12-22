@@ -18,6 +18,7 @@
 #include "white/ui/utils/itunes_search.h"
 #include "white/ui/utils/palette.h"
 #include "base/algorithm.h"
+#include "base/call_delayed.h"
 #include "base/event_filter.h"
 #include "core/application.h"
 #include "core/core_settings.h"
@@ -71,6 +72,13 @@ namespace {
 
 constexpr auto kShowDuration = crl::time(320);
 constexpr auto kExpandDuration = crl::time(280);
+constexpr auto kTrackDuration = crl::time(420);
+constexpr auto kLineDuration = crl::time(420);
+constexpr auto kCoverDuration = crl::time(520);
+constexpr auto kToneDuration = crl::time(700);
+constexpr auto kPlayDuration = crl::time(260);
+// A cover that takes longer lets the old one go.
+constexpr auto kCoverWait = crl::time(700);
 constexpr auto kShadowLayers = 7;
 constexpr auto kBlurredCoverSize = 64;
 constexpr auto kBlurRadius = 14;
@@ -180,6 +188,14 @@ constexpr auto kMarqueeSpeed = 40; // pixels per second
 		adjusted = AdjustLightness(adjusted, 0.5);
 	}
 	return adjusted;
+}
+
+// The cover or lyrics colour, light enough for text and glow on the dark lyrics box.
+[[nodiscard]] QColor LightTone(const QColor &color) {
+	return QColor::fromHsvF(
+		std::max(color.hsvHueF(), 0.f),
+		std::min(color.hsvSaturationF(), 0.6f),
+		std::max(color.valueF(), 0.95f));
 }
 
 void DrawToFill(QPainter &p, const QRectF &target, const QPixmap &pixmap) {
@@ -523,6 +539,7 @@ void MusicIsland::setupSettings() {
 			&& !_titleRaw.isEmpty()) {
 			requestLyrics();
 		}
+		updateLyricsPosition();
 		updatePosition();
 		update();
 		maybeStartAnalysis();
@@ -573,9 +590,17 @@ void MusicIsland::handleTrackChanged() {
 		QRegularExpression::CaseInsensitiveOption);
 	_titleRaw.remove(extension);
 	_performerRaw = name.performer;
+	_titleBefore = std::exchange(_title, Ui::Text::String());
+	_performerBefore = std::exchange(_performer, Ui::Text::String());
 	_title.setText(TitleStyle(), _titleRaw, Ui::NameTextOptions());
 	_performer.setText(PerformerStyle(), _performerRaw, Ui::NameTextOptions());
-	_marqueeStart = crl::now();
+	_marqueeStart = crl::now() + kTrackDuration;
+	_trackFade.start(
+		[=] { update(); },
+		0.,
+		1.,
+		kTrackDuration,
+		anim::easeOutCubic);
 
 	loadCover();
 	resetAnalysis();
@@ -586,6 +611,7 @@ void MusicIsland::handleTrackChanged() {
 		? state.length / frequency
 		: document->duration() / 1000;
 	requestLyrics();
+	refreshCaption(true);
 	checkVisibility();
 	update();
 }
@@ -600,6 +626,12 @@ void MusicIsland::handleStateUpdate(const Media::Player::TrackState &state) {
 	// WHY: streamed songs keep waitingForData set while downloading, so follow the player button.
 	const auto playing = Media::Player::ShowPauseIcon(state.state);
 	if (_playing != playing) {
+		_playFade.start(
+			[=] { update(); },
+			_playFade.value(_playing ? 1. : 0.),
+			playing ? 1. : 0.,
+			kPlayDuration,
+			anim::easeOutCubic);
 		_playing = playing;
 		checkLiveAnimation();
 	}
@@ -713,6 +745,7 @@ void MusicIsland::updateExpanded() {
 }
 
 void MusicIsland::updatePosition() {
+	refreshLyricsBox();
 	const auto inner = islandSize(expandProgress());
 	const auto shadow = st::musicIslandShadow;
 	const auto outer = ScaledSize(QSize(
@@ -773,14 +806,27 @@ float64 MusicIsland::shownProgress() const {
 }
 
 bool MusicIsland::lyricsPanelVisible(float64 expand) const {
-	if (_lyrics.lines.empty() || !_lyrics.hasData) {
-		return false;
-	}
+	return (expand > 0.) && (lyricsBoxProgress() > 0.);
+}
+
+float64 MusicIsland::lyricsBoxProgress() const {
+	return _lyricsBoxFade.value(_lyricsBox ? 1. : 0.);
+}
+
+void MusicIsland::refreshLyricsBox() {
 	const auto &s = WhiteSettings::getInstance();
-	if (!s.musicLyricsEnabled() || !s.musicLyricsShowInIsland()) {
-		return false;
+	// Between two tracks the box waits for the next text instead of closing and opening.
+	const auto shown = s.musicLyricsEnabled()
+		&& s.musicLyricsShowInIsland()
+		&& (hasLyrics() || (_lyricsBox && _lyricsLoading));
+	if (_lyricsBox == shown) {
+		return;
 	}
-	return expand > 0.5;
+	const auto from = lyricsBoxProgress();
+	_lyricsBox = shown;
+	_lyricsBoxFade.start([=] {
+		updatePosition();
+	}, from, shown ? 1. : 0., kExpandDuration, anim::easeOutCubic);
 }
 
 bool MusicIsland::hasLyrics() const {
@@ -793,14 +839,10 @@ QSize MusicIsland::islandSize(float64 expand) const {
 	auto result = QSize(
 		anim::interpolate(collapsed.width(), expanded.width(), expand),
 		anim::interpolate(collapsed.height(), expanded.height(), expand));
-	const auto &s = WhiteSettings::getInstance();
-	if (s.musicLyricsEnabled()
-		&& s.musicLyricsShowInIsland()
-		&& hasLyrics()) {
-		const auto extra = float64(
-			st::musicIslandLyricsTop + st::musicIslandLyricsHeight);
-		result.setHeight(result.height() + int(base::SafeRound(extra * expand)));
-	}
+	const auto extra = float64(
+		st::musicIslandLyricsTop + st::musicIslandLyricsHeight);
+	result.setHeight(result.height() + int(base::SafeRound(
+		extra * expand * lyricsBoxProgress())));
 	return result;
 }
 
@@ -1046,11 +1088,9 @@ MusicIsland::Layout MusicIsland::computeLayout(float64 expand) const {
 			? st::musicIslandSeekHeightOver
 			: st::musicIslandSeekHeight);
 	const auto timeHeight = float64(TimeStyle().font->height);
-	const auto lyricsExtra = (hasLyrics()
-		&& WhiteSettings::getInstance().musicLyricsEnabled()
-		&& WhiteSettings::getInstance().musicLyricsShowInIsland())
-		? float64(st::musicIslandLyricsTop + st::musicIslandLyricsHeight) * expand
-		: 0.;
+	const auto lyricsShare = expand * lyricsBoxProgress();
+	const auto lyricsExtra = lyricsShare
+		* (st::musicIslandLyricsTop + st::musicIslandLyricsHeight);
 	const auto timesTop = islandHeight
 		- st::musicIslandExpandedPaddingBottom
 		- timeHeight
@@ -1071,7 +1111,7 @@ MusicIsland::Layout MusicIsland::computeLayout(float64 expand) const {
 			padding,
 			lyricsTop,
 			islandWidth - 2 * padding,
-			st::musicIslandLyricsHeight).translated(origin);
+			st::musicIslandLyricsHeight * lyricsShare).translated(origin);
 	}
 
 	const auto progressInset = float64(st::musicIslandCollapsedRadius) / 2.;
@@ -1114,29 +1154,88 @@ float64 MusicIsland::displayedProgress() const {
 }
 
 bool MusicIsland::artMode() const {
-	const auto &settings = WhiteSettings::getInstance();
-	return _cover.hasArt
-		&& _cover.accent.isValid()
-		&& settings.musicIslandCoverColors();
+	return artProgress() > 0.5;
+}
+
+float64 MusicIsland::coverProgress() const {
+	return _coverPending ? 0. : _coverFade.value(1.);
+}
+
+float64 MusicIsland::artProgress() const {
+	if (!WhiteSettings::getInstance().musicIslandCoverColors()) {
+		return 0.;
+	}
+	const auto colored = [](const CoverData &cover) {
+		return (cover.hasArt && cover.accent.isValid()) ? 1. : 0.;
+	};
+	const auto from = colored(_coverBefore);
+	return from + (colored(_cover) - from) * coverProgress();
 }
 
 QColor MusicIsland::titleFg() const {
-	return artMode() ? QColor(255, 255, 255) : st::windowBoldFg->c;
+	return anim::color(
+		st::windowBoldFg->c,
+		QColor(255, 255, 255),
+		artProgress());
 }
 
 QColor MusicIsland::subFg() const {
-	return artMode()
-		? QColor(255, 255, 255, 168)
-		: st::windowSubTextFg->c;
+	return anim::color(
+		st::windowSubTextFg->c,
+		QColor(255, 255, 255, 168),
+		artProgress());
 }
 
 QColor MusicIsland::iconFg() const {
-	return artMode() ? QColor(255, 255, 255, 236) : st::windowBoldFg->c;
+	return anim::color(
+		st::windowBoldFg->c,
+		QColor(255, 255, 255, 236),
+		artProgress());
+}
+
+QColor MusicIsland::tone() const {
+	return _tone.isValid()
+		? anim::color(_toneBefore, _tone, _toneFade.value(1.))
+		: st::windowBgActive->c;
+}
+
+void MusicIsland::changeTone() {
+	if (_coverPending) {
+		return;
+	}
+	const auto line = (hasLyrics() && _lyricsActive >= 0)
+		? LyricsLineTone(_lyrics.lines[_lyricsActive].text)
+		: QColor();
+	const auto target = LightTone(line.isValid()
+		? line
+		: _cover.tone.isValid()
+		? _cover.tone
+		: st::windowBgActive->c);
+	if (_tone == target) {
+		return;
+	}
+	_toneBefore = _tone.isValid() ? tone() : target;
+	_tone = target;
+	_toneFade.start(
+		[=] { update(); },
+		0.,
+		1.,
+		kToneDuration,
+		anim::easeOutCubic);
 }
 
 void MusicIsland::loadCover() {
 	_coverLifetime.destroy();
-	_cover = CoverData();
+	auto before = std::exchange(_cover, CoverData());
+	if (!_coverPending) {
+		_coverBefore = std::move(before);
+		_coverPending = true;
+	}
+	base::call_delayed(kCoverWait, this, [=, id = _songId] {
+		if (_coverPending && _songId == id) {
+			startCoverFade();
+		}
+	});
 
 	const auto document = _songId.audio();
 	if (!document) {
@@ -1195,6 +1294,7 @@ void MusicIsland::buildCover(QImage source) {
 		auto art = QImage();
 		auto blurred = QImage();
 		auto accent = std::optional<QColor>();
+		auto tone = QColor();
 		if (!source.isNull()) {
 			art = source.scaled(
 				artSize,
@@ -1210,6 +1310,7 @@ void MusicIsland::buildCover(QImage source) {
 				.convertToFormat(QImage::Format_ARGB32_Premultiplied),
 				kBlurRadius);
 			accent = ExtractAccent(source);
+			tone = CoverTones(source).first;
 		}
 		crl::on_main([=, art = std::move(art), blurred = std::move(blurred)]()
 		mutable {
@@ -1222,6 +1323,7 @@ void MusicIsland::buildCover(QImage source) {
 			if (cover.hasArt) {
 				cover.art = Ui::PixmapFromImage(std::move(art));
 				cover.blurred = Ui::PixmapFromImage(std::move(blurred));
+				cover.tone = tone;
 				if (accent) {
 					cover.accent = *accent;
 				}
@@ -1235,11 +1337,26 @@ void MusicIsland::applyCover(CoverData cover, int generation) {
 	if (generation != _coverGeneration) {
 		return;
 	}
-	_cover = std::move(cover);
+	auto before = std::exchange(_cover, std::move(cover));
+	if (!_coverPending && coverProgress() > 0.5) {
+		_coverBefore = std::move(before);
+	}
+	startCoverFade();
 	if (_lyricsWindow) {
 		_lyricsWindow->setCover(_cover.art, _cover.blurred, _cover.accent);
 	}
 	update();
+}
+
+void MusicIsland::startCoverFade() {
+	_coverPending = false;
+	_coverFade.start(
+		[=] { update(); },
+		0.,
+		1.,
+		kCoverDuration,
+		anim::easeOutCubic);
+	changeTone();
 }
 
 void MusicIsland::loadCustomBackground() {
@@ -1600,7 +1717,6 @@ void MusicIsland::paintShadow(QPainter &p, const Layout &layout) const {
 }
 
 void MusicIsland::paintBackground(QPainter &p, const Layout &layout) {
-	const auto art = artMode();
 	const auto &look = Whitegram::Music::Style();
 	const auto glass = look.islandGlass;
 	if (glass) {
@@ -1626,42 +1742,14 @@ void MusicIsland::paintBackground(QPainter &p, const Layout &layout) {
 
 	p.save();
 	p.setClipPath(path);
-	p.setOpacity(opacity);
-	if (art) {
-		// Soft diagonal wash in the cover's accent colour, deepened toward
-		// the bottom so white text and controls stay readable.
-		auto gradient = QLinearGradient(
-			layout.island.topLeft(),
-			layout.island.bottomLeft());
-		gradient.setColorAt(0., AdjustLightness(_cover.accent, 1.28));
-		gradient.setColorAt(0.55, AdjustLightness(_cover.accent, 1.0));
-		gradient.setColorAt(1., AdjustLightness(_cover.accent, 0.62));
-		p.fillRect(layout.island, gradient);
-
-		if (!_cover.blurred.isNull()
-			&& WhiteSettings::getInstance().musicIslandBlurCover()) {
-			p.setOpacity(opacity * 0.38);
-			DrawToFill(p, layout.island, _cover.blurred);
-			p.setOpacity(opacity);
-		}
-
-		// Gentle bottom vignette for depth, no harsh gloss.
-		auto shade = QLinearGradient(
-			layout.island.topLeft(),
-			layout.island.bottomLeft());
-		shade.setColorAt(0., QColor(0, 0, 0, 0));
-		shade.setColorAt(0.6, QColor(0, 0, 0, 0));
-		shade.setColorAt(1., QColor(0, 0, 0, 46));
-		p.fillRect(layout.island, shade);
-	} else {
-		p.fillRect(layout.island, st::windowBg);
-		auto card = QLinearGradient(
-			layout.island.topLeft(),
-			layout.island.bottomLeft());
-		card.setColorAt(0., QColor(255, 255, 255, 26));
-		card.setColorAt(0.45, QColor(255, 255, 255, 0));
-		card.setColorAt(1., QColor(0, 0, 0, 26));
-		p.fillRect(layout.island, card);
+	const auto share = coverProgress();
+	if (share < 1.) {
+		p.setOpacity(opacity * (glass ? (1. - share) : 1.));
+		paintWash(p, layout.island, _coverBefore);
+	}
+	if (share > 0.) {
+		p.setOpacity(opacity * share);
+		paintWash(p, layout.island, _cover);
 	}
 	if (glass) {
 		p.setOpacity(full);
@@ -1707,7 +1795,10 @@ void MusicIsland::paintBackground(QPainter &p, const Layout &layout) {
 	p.restore();
 
 	const auto line = float64(st::lineWidth);
-	auto border = art ? QColor(255, 255, 255, 40) : st::shadowFg->c;
+	const auto border = anim::color(
+		st::shadowFg->c,
+		QColor(255, 255, 255, 40),
+		artProgress());
 	p.setBrush(Qt::NoBrush);
 	if (glass) {
 		// A lit rim from the top-left, like the karaoke glass cards.
@@ -1729,35 +1820,90 @@ void MusicIsland::paintBackground(QPainter &p, const Layout &layout) {
 		layout.radius);
 }
 
+void MusicIsland::paintWash(
+		QPainter &p,
+		const QRectF &rect,
+		const CoverData &cover) const {
+	const auto &settings = WhiteSettings::getInstance();
+	if (!cover.hasArt
+		|| !cover.accent.isValid()
+		|| !settings.musicIslandCoverColors()) {
+		p.fillRect(rect, st::windowBg);
+		auto card = QLinearGradient(rect.topLeft(), rect.bottomLeft());
+		card.setColorAt(0., QColor(255, 255, 255, 26));
+		card.setColorAt(0.45, QColor(255, 255, 255, 0));
+		card.setColorAt(1., QColor(0, 0, 0, 26));
+		p.fillRect(rect, card);
+		return;
+	}
+	// The wash deepens toward the bottom, so white text and controls stay readable.
+	auto gradient = QLinearGradient(rect.topLeft(), rect.bottomLeft());
+	gradient.setColorAt(0., AdjustLightness(cover.accent, 1.28));
+	gradient.setColorAt(0.55, AdjustLightness(cover.accent, 1.0));
+	gradient.setColorAt(1., AdjustLightness(cover.accent, 0.62));
+	p.fillRect(rect, gradient);
+
+	if (!cover.blurred.isNull() && settings.musicIslandBlurCover()) {
+		const auto opacity = p.opacity();
+		p.setOpacity(opacity * 0.38);
+		DrawToFill(p, rect, cover.blurred);
+		p.setOpacity(opacity);
+	}
+
+	// Gentle bottom vignette for depth, no harsh gloss.
+	auto shade = QLinearGradient(rect.topLeft(), rect.bottomLeft());
+	shade.setColorAt(0., QColor(0, 0, 0, 0));
+	shade.setColorAt(0.6, QColor(0, 0, 0, 0));
+	shade.setColorAt(1., QColor(0, 0, 0, 46));
+	p.fillRect(rect, shade);
+}
+
 void MusicIsland::paintCoverArt(QPainter &p, const Layout &layout) const {
 	const auto expand = expandProgress();
 	const auto radius = st::musicIslandCollapsedCoverRadius
 		+ (st::musicIslandExpandedCoverRadius
 			- st::musicIslandCollapsedCoverRadius) * expand;
-	const auto art = artMode();
+	const auto back = anim::color(
+		st::windowBgOver->c,
+		QColor(255, 255, 255, 28),
+		artProgress());
 
 	auto path = QPainterPath();
 	path.addRoundedRect(layout.cover, radius, radius);
 
+	const auto full = p.opacity();
+	const auto paint = [&](const CoverData &cover, float64 opacity, float64 zoom) {
+		if (opacity <= 0.) {
+			return;
+		}
+		p.setOpacity(full * opacity);
+		if (cover.art.isNull()) {
+			p.fillRect(layout.cover, back);
+			PaintNoCover(p, layout.cover, subFg());
+		} else {
+			const auto grow = layout.cover.width() * (zoom - 1.) / 2.;
+			DrawToFill(
+				p,
+				layout.cover.marginsAdded({ grow, grow, grow, grow }),
+				cover.art);
+		}
+	};
+	const auto share = coverProgress();
 	p.save();
-	p.setClipPath(path);
-	if (!_cover.art.isNull()) {
-		DrawToFill(p, layout.cover, _cover.art);
-	} else {
-		p.fillRect(
-			layout.cover,
-			art ? QColor(255, 255, 255, 28) : st::windowBgOver->c);
-	}
+	p.setClipPath(path, Qt::IntersectClip);
+	// Only a picture can hide the old one, the empty cover lets it through.
+	const auto hidden = _cover.art.isNull() ? share : (share < 1.) ? 0. : 1.;
+	paint(_coverBefore, 1. - hidden, 1. + 0.1 * share);
+	paint(_cover, share, 1.2 - 0.2 * share);
 	p.restore();
-
-	if (_cover.art.isNull()) {
-		PaintNoCover(p, layout.cover, subFg());
-	}
 
 	const auto line = float64(st::lineWidth);
 	p.setBrush(Qt::NoBrush);
 	p.setPen(QPen(
-		art ? QColor(255, 255, 255, 44) : st::shadowFg->c,
+		anim::color(
+			st::shadowFg->c,
+			QColor(255, 255, 255, 44),
+			artProgress()),
 		line));
 	p.drawRoundedRect(layout.cover, radius, radius);
 }
@@ -1773,15 +1919,67 @@ void MusicIsland::paintTexts(
 	const auto now = crl::now();
 	const auto left = int(base::SafeRound(layout.title.x()));
 	const auto titleTop = int(base::SafeRound(layout.title.y()));
-	const auto full = _title.maxWidth();
+	const auto lineTop = int(base::SafeRound(layout.performer.y()));
+	const auto opacity = p.opacity();
 
-	p.setPen(titleFg());
-	if (full > width && expand > 0.99) {
+	const auto draw = [&](
+			const Ui::Text::String &text,
+			QPointF position,
+			const QColor &color,
+			float64 share) {
+		if (text.isEmpty() || share <= 0.) {
+			return;
+		}
+		p.setOpacity(opacity * share);
+		p.save();
+		p.translate(position);
+		p.setPen(color);
+		text.draw(p, {
+			.availableWidth = width,
+			.now = now,
+			.elisionLines = 1,
+		});
+		p.restore();
+	};
+	// The old text leaves and the new one follows it, sideways for a track and upwards for a line.
+	const auto change = [&](
+			const Ui::Text::String &before,
+			const QColor &beforeColor,
+			const Ui::Text::String &after,
+			const QColor &afterColor,
+			QRect rect,
+			float64 progress,
+			QPointF travel,
+			float64 share) {
+		if (progress >= 1.) {
+			draw(after, rect.topLeft(), afterColor, share);
+			return;
+		}
+		p.save();
+		p.setClipRect(rect, Qt::IntersectClip);
+		draw(
+			before,
+			rect.topLeft() - travel * progress,
+			beforeColor,
+			share * (1. - progress));
+		draw(
+			after,
+			rect.topLeft() + travel * (1. - progress),
+			afterColor,
+			share * progress);
+		p.restore();
+	};
+	const auto across = QPointF(width * 0.25, 0.);
+	const auto track = _trackFade.value(1.);
+
+	const auto titleHeight = TitleStyle().font->height;
+	const auto titleRect = QRect(left, titleTop, width, titleHeight + 2);
+	const auto full = _title.maxWidth();
+	if (full > width && expand > 0.99 && track >= 1.) {
 		const auto offset = MarqueeOffset(full - width, now - _marqueeStart);
 		p.save();
-		p.setClipRect(
-			QRectF(left, titleTop, width, TitleStyle().font->height + 2),
-			Qt::IntersectClip);
+		p.setClipRect(titleRect, Qt::IntersectClip);
+		p.setPen(titleFg());
 		_title.draw(p, {
 			.position = QPoint(left - int(base::SafeRound(offset)), titleTop),
 			.availableWidth = full,
@@ -1789,49 +1987,54 @@ void MusicIsland::paintTexts(
 		});
 		p.restore();
 	} else {
-		_title.draw(p, {
-			.position = QPoint(left, titleTop),
-			.availableWidth = width,
-			.now = now,
-			.elisionLines = 1,
-		});
+		change(
+			_titleBefore,
+			titleFg(),
+			_title,
+			titleFg(),
+			titleRect,
+			track,
+			across,
+			1.);
 	}
 
-	const auto floating = floatingLineText();
-	const auto showFloating = !floating.isEmpty()
-		&& WhiteSettings::getInstance().musicLyricsEnabled()
-		&& WhiteSettings::getInstance().musicLyricsFloatingLine()
-		&& expand < 0.5;
-	if (showFloating) {
-		// Collapsed pill shows the current lyric line instead of the
-		// performer: readable, non-intrusive, fades on line change.
-		const auto fade = anim::easeOutCubic(1., std::clamp(
-			float64(crl::now() - _lyricsLineChangedAt) / 340.,
-			0.,
-			1.));
-		p.save();
-		p.setOpacity(p.opacity() * (0.35 + 0.65 * fade));
-		p.setPen(titleFg());
-		p.setFont(PerformerStyle().font);
-		const auto top = int(base::SafeRound(layout.performer.y()));
-		p.drawText(
-			QRect(left, top, width, PerformerStyle().font->height + 2),
-			Qt::AlignLeft | Qt::AlignVCenter,
-			p.fontMetrics().elidedText(floating, Qt::ElideRight, width));
-		p.restore();
-		return;
+	// Collapsed the island shows the sung line, expanded the performer.
+	const auto lineHeight = PerformerStyle().font->height + 2;
+	const auto lineRect = QRect(left, lineTop, width, lineHeight);
+	const auto captionFade = _captionFade.value(1.);
+	const auto lyric = _caption.lyric || (captionFade < 1.);
+	const auto captionShare = lyric ? std::clamp(1. - 2. * expand, 0., 1.) : 0.;
+	const auto color = [&](const Caption &caption) {
+		return caption.lyric ? titleFg() : subFg();
+	};
+	if (captionShare > 0.) {
+		change(
+			_captionBefore.text,
+			color(_captionBefore),
+			_caption.text,
+			color(_caption),
+			lineRect,
+			captionFade,
+			(_captionAcross
+				? across
+				: QPointF(0., (_lyricsDirection < 0) ? -lineHeight : lineHeight)),
+			captionShare);
 	}
-
-	if (_performer.isEmpty()) {
-		return;
+	const auto performerShare = lyric
+		? std::clamp(2. * expand - 1., 0., 1.)
+		: 1.;
+	if (performerShare > 0.) {
+		change(
+			_performerBefore,
+			subFg(),
+			_performer,
+			subFg(),
+			lineRect,
+			track,
+			across,
+			performerShare);
 	}
-	p.setPen(subFg());
-	_performer.draw(p, {
-		.position = QPoint(left, int(base::SafeRound(layout.performer.y()))),
-		.availableWidth = width,
-		.now = now,
-		.elisionLines = 1,
-	});
+	p.setOpacity(opacity);
 }
 
 void MusicIsland::paintControls(
@@ -2290,15 +2493,17 @@ void MusicIsland::paintEqualizer(
 	const auto skip = float64(st::musicIslandEqualizerSkip);
 	const auto full = layout.equalizer.height();
 	const auto now = float64(crl::now());
+	const auto playing = _playFade.value(_playing ? 1. : 0.);
 
 	p.setPen(Qt::NoPen);
 	p.setBrush(art ? QColor(255, 255, 255, 224) : st::windowBgActive->c);
 	for (auto i = 0; i != st::musicIslandEqualizerCount; ++i) {
 		auto ratio = 0.3;
-		if (_playing) {
+		if (playing > 0.) {
 			const auto speed = 0.0024 + 0.0008 * i;
 			const auto phase = 1.7 * i;
-			ratio = 0.28 + 0.72 * std::abs(std::sin(now * speed + phase));
+			const auto wave = 0.28 + 0.72 * std::abs(std::sin(now * speed + phase));
+			ratio += (wave - ratio) * playing;
 		}
 		const auto height = full * ratio;
 		const auto rect = QRectF(
@@ -2514,11 +2719,19 @@ void MusicIsland::leaveEventHook(QEvent *e) {
 void MusicIsland::requestLyrics() {
 	const auto generation = ++_lyricsGeneration;
 	const auto &s = WhiteSettings::getInstance();
+	if (hasLyrics()) {
+		_lyricsBefore = std::move(_lyrics);
+		_lyricsBeforeActive = _lyricsActive;
+		_lyricsBeforeProgress = _lyricsProgress;
+		_lyricsBeforePosition = _lyricsPositionMs;
+		_lyricsLeave.start([=] { update(); }, 1., 0., kLineDuration);
+	}
 	if (!s.musicLyricsEnabled() || _titleRaw.isEmpty()) {
 		_lyrics = White::Ui::Lyrics::Data();
 		_lyricsActive = -1;
 		_lyricsLoading = false;
 		pushLyricsToWindow();
+		updatePosition();
 		return;
 	}
 	_lyrics = White::Ui::Lyrics::Data();
@@ -2554,9 +2767,14 @@ void MusicIsland::applyLyrics(White::Ui::Lyrics::Data data, int generation) {
 	_lyricsAligned = false;
 	_lyricsActive = -1;
 	_lyricsProgress = -1.;
-	_lyricsLineChangedAt = crl::now();
-	_lyricsFade.start([=] { update(); }, 0., 1., 280, anim::easeOutCubic);
 	updateLyricsPosition();
+	_lyricsDirection = 0;
+	_lyricsFade.start(
+		[=] { update(); },
+		0.,
+		1.,
+		kLineDuration,
+		anim::easeOutCubic);
 	updatePosition();
 	if (_lyrics.hasData
 		&& WhiteSettings::getInstance().musicLyricsKaraokeButton()) {
@@ -2605,7 +2823,6 @@ void MusicIsland::alignLyrics() {
 					: u"words only"_q,
 				QString::number(data.lines.size())));
 			strong->_lyrics = std::move(data);
-			strong->_lyricsActive = -1;
 			strong->updateLyricsPosition();
 			strong->pushLyricsToWindow();
 			strong->update();
@@ -2647,6 +2864,7 @@ void MusicIsland::updateLyricsPosition() {
 	if (!hasLyrics()) {
 		_lyricsActive = -1;
 		_lyricsProgress = -1.;
+		refreshCaption();
 		return;
 	}
 	_lyricsPositionMs = playbackPositionMs() + (_lyricsWindow ? _lyricsWindow->lyricsOffset() : 0);
@@ -2658,14 +2876,46 @@ void MusicIsland::updateLyricsPosition() {
 		active = std::clamp(int(std::clamp(displayedProgress(), 0., 1.) * n), 0, n - 1);
 	}
 	if (active != _lyricsActive) {
-		_lyricsDirection = (active < _lyricsActive) ? -1 : 1;
+		// The first line waits in the middle, so only its light changes.
+		const auto from = std::max(_lyricsActive, 0);
+		const auto to = std::max(active, 0);
 		_lyricsActive = active;
-		_lyricsLineChangedAt = crl::now();
-		_lyricsFade.start([=] { update(); }, 0., 1., 340, anim::easeOutCubic);
+		if (from != to) {
+			_lyricsDirection = (to < from) ? -1 : 1;
+			_lyricsFade.start(
+				[=] { update(); },
+				0.,
+				1.,
+				kLineDuration,
+				anim::easeOutCubic);
+		}
+		changeTone();
 	}
 	_lyricsProgress = (_lyrics.synced && active >= 0)
 		? White::Ui::Lyrics::LineProgress(_lyrics, active, _lyricsPositionMs)
 		: -1.;
+	refreshCaption();
+}
+
+void MusicIsland::refreshCaption(bool across) {
+	const auto &s = WhiteSettings::getInstance();
+	const auto line = (s.musicLyricsEnabled() && s.musicLyricsFloatingLine())
+		? floatingLineText()
+		: QString();
+	const auto lyric = !line.isEmpty();
+	const auto &raw = lyric ? line : _performerRaw;
+	if (_caption.lyric == lyric && _caption.raw == raw) {
+		return;
+	}
+	_captionBefore = std::exchange(_caption, Caption{ raw, {}, lyric });
+	_caption.text.setText(PerformerStyle(), raw, Ui::NameTextOptions());
+	_captionAcross = across;
+	_captionFade.start(
+		[=] { update(); },
+		0.,
+		1.,
+		kLineDuration,
+		anim::easeOutCubic);
 }
 
 void MusicIsland::pushPlaybackToWindow() {
@@ -2831,163 +3081,202 @@ void MusicIsland::paintFloatingLine(QPainter &p, const Layout &layout) const {
 	Q_UNUSED(layout);
 }
 
-namespace {
-
-void PaintReadableText(
-		QPainter &p,
-		const QRectF &rect,
-		const QString &text,
-		const QFont &font,
-		const QColor &color) {
-	p.setFont(font);
-	const auto elided = QFontMetrics(font).elidedText(
-		text,
-		Qt::ElideRight,
-		int(rect.width()));
-	p.setPen(QColor(0, 0, 0, int(color.alpha() * 0.6)));
-	p.drawText(rect.translated(0., 1.), Qt::AlignCenter, elided);
-	p.setPen(color);
-	p.drawText(rect, Qt::AlignCenter, elided);
-}
-
-[[nodiscard]] QColor IslandWordColor(bool keyword, float64 lit) {
-	auto result = keyword ? QColor(255, 46, 66) : QColor(255, 255, 255);
-	const auto dim = keyword ? 0.45 : 0.38;
-	result.setAlphaF(std::clamp(dim + (1. - dim) * lit, 0., 1.));
-	return result;
-}
-
-} // namespace
-
 void MusicIsland::paintLyrics(
 		QPainter &p,
 		const Layout &layout,
 		float64 opacity) const {
 	const auto box = layout.lyricsBox;
-	if (box.isEmpty() || !hasLyrics()) {
+	if (box.isEmpty()) {
 		return;
 	}
 	const auto base = p.opacity();
-	p.setOpacity(base * opacity);
+	const auto shown = base * opacity * lyricsBoxProgress();
+	p.setOpacity(shown);
 	const auto &s = WhiteSettings::getInstance();
-	const auto fontScale = s.musicLyricsFontScale() / 100.;
 	const auto keywordOn = s.musicLyricsKeyword();
+	const auto glass = Whitegram::Music::Style().islandGlass;
 	const auto playback = playbackPositionMs();
 	const auto position = playback + (_lyricsWindow ? _lyricsWindow->lyricsOffset() : 0);
 	const auto beat = lyricsPulse(playback);
+	const auto theme = tone();
+	const auto themed = [&](float64 alpha) {
+		return QColor(theme.red(), theme.green(), theme.blue(), int(alpha));
+	};
 
-	const auto radius = float64(st::musicIslandLyricsRadius);
+	const auto radius = std::min(
+		float64(st::musicIslandLyricsRadius),
+		box.height() / 2.);
 	auto path = QPainterPath();
 	path.addRoundedRect(box, radius, radius);
 	p.setPen(Qt::NoPen);
-	p.setBrush(QColor(8, 8, 12, 150));
+	p.setBrush(QColor(8, 8, 12, glass ? 104 : 150));
 	p.drawPath(path);
-	if (beat > 0.01) {
-		auto glow = QRadialGradient(
-			QPointF(box.center().x(), box.bottom() + box.height() * 0.3),
-			box.width() * 0.7);
-		glow.setColorAt(0., QColor(205, 22, 40, int(150 * beat)));
-		glow.setColorAt(1., QColor(205, 22, 40, 0));
-		p.save();
-		p.setClipPath(path);
-		p.fillRect(box, glow);
-		p.restore();
-	}
+	auto glow = QRadialGradient(
+		QPointF(box.center().x(), box.bottom() + box.height() * 0.3),
+		box.width() * 0.7);
+	glow.setColorAt(0., themed(56. + 84. * std::clamp(beat, 0., 1.)));
+	glow.setColorAt(1., themed(0.));
+	p.setBrush(glow);
+	p.drawPath(path);
 	p.setBrush(Qt::NoBrush);
-	p.setPen(QPen(QColor(255, 255, 255, 28), float64(st::lineWidth)));
+	p.setPen(QPen(
+		QColor(255, 255, 255, glass ? 52 : 28),
+		float64(st::lineWidth)));
 	p.drawPath(path);
 
-	const auto fade = anim::easeOutCubic(1., std::clamp(
-		float64(crl::now() - _lyricsLineChangedAt) / 340.,
-		0.,
-		1.));
-	const auto slide = (1. - fade) * 8. * _lyricsDirection;
-	const auto n = int(_lyrics.lines.size());
-	const auto active = _lyricsActive;
-	const auto lineText = [&](int i) {
-		return (i >= 0 && i < n) ? _lyrics.lines[i].text : QString();
-	};
-
-	auto sub = st::normalFont->f;
-	sub.setPixelSize(int(12 * fontScale));
-	const auto prevRect = QRectF(box.left() + 12, box.top() + 6, box.width() - 24, 18);
-	const auto nextRect = QRectF(box.left() + 12, box.bottom() - 24, box.width() - 24, 18);
-	p.save();
-	p.setOpacity(p.opacity() * (0.55 + 0.45 * fade));
-	PaintReadableText(p, prevRect, lineText(active - 1), sub, QColor(200, 200, 208, 150));
-	PaintReadableText(
-		p,
-		nextRect,
-		lineText((active >= 0) ? (active + 1) : 1),
-		sub,
-		QColor(200, 200, 208, 170));
-	p.restore();
-
-	const auto index = (active >= 0) ? active : 0;
-	if (index >= n) {
+	const auto leave = _lyricsLeave.value(0.);
+	if (!hasLyrics() && leave <= 0.) {
 		p.setOpacity(base);
 		return;
 	}
-	const auto &line = _lyrics.lines[index];
-	auto words = line.words;
-	if (words.empty()) {
-		const auto parts = line.text.split(QChar(u' '), Qt::SkipEmptyParts);
-		for (auto i = 0; i != parts.size(); ++i) {
-			auto word = White::Ui::Lyrics::Word();
-			word.text = parts[i] + ((i + 1 < parts.size()) ? u" "_q : QString());
-			words.push_back(std::move(word));
-		}
-	}
+
 	auto font = st::normalFont->f;
-	font.setPixelSize(int(15 * fontScale));
+	font.setPixelSize(int(15 * s.musicLyricsFontScale() / 100.));
 	font.setWeight(QFont::Bold);
-	const auto available = box.width() - 24.;
-	auto total = 0.;
-	for (const auto &word : words) {
-		total += QFontMetricsF(font).horizontalAdvance(word.text);
-	}
-	if (total > available && total > 0.) {
-		font.setPixelSize(std::max(11, int(font.pixelSize() * available / total)));
-		total = 0.;
-		for (const auto &word : words) {
-			total += QFontMetricsF(font).horizontalAdvance(word.text);
-		}
-	}
 	const auto metrics = QFontMetricsF(font);
-	const auto lit = (active >= 0) ? 1. : 0.;
-	auto x = box.left() + std::max(12., (box.width() - total) / 2.);
-	const auto baselineY = box.center().y() + metrics.ascent() / 2. - 1. + slide;
+	const auto available = box.width() - 24.;
+	const auto step = std::max(box.height() / 2. - 15., 0.);
+	// A box still opening has room for the middle line only.
+	const auto room = std::clamp(
+		2. * box.height() / st::musicIslandLyricsHeight - 1.,
+		0.,
+		1.);
+
+	// One line at its place on the roll: 0 is the middle, -1 and 1 the dim neighbours.
+	const auto paintLine = [&](
+			const White::Ui::Lyrics::Data &lyrics,
+			int active,
+			float64 lineProgress,
+			int64 position,
+			int index,
+			float64 slot,
+			float64 share) {
+		const auto distance = std::abs(slot);
+		const auto focus = std::clamp(1. - distance, 0., 1.);
+		const auto &line = lyrics.lines[index];
+		auto words = line.words;
+		if (words.empty()) {
+			const auto parts = line.text.split(QChar(u' '), Qt::SkipEmptyParts);
+			for (auto i = 0; i != parts.size(); ++i) {
+				auto word = White::Ui::Lyrics::Word();
+				word.text = parts[i] + ((i + 1 < parts.size()) ? u" "_q : QString());
+				words.push_back(std::move(word));
+			}
+		}
+		auto total = 0.;
+		for (const auto &word : words) {
+			total += metrics.horizontalAdvance(word.text);
+		}
+		if (total <= 0.) {
+			return;
+		}
+		const auto fit = std::clamp(available / total, 11. / 15., 1.);
+		const auto scale = fit * (0.8 + 0.2 * focus);
+		const auto visible = available / scale;
+		// A line wider than the box slides along while it is sung.
+		const auto sung = (index < active)
+			? 1.
+			: (index == active)
+			? std::clamp(lineProgress, 0., 1.)
+			: 0.;
+		auto x = (total > visible)
+			? (-visible / 2. - (total - visible) * sung)
+			: (-total / 2.);
+
+		p.save();
+		p.setOpacity(shown
+			* share
+			* std::clamp(2. - distance, 0., 1.)
+			* (focus + (1. - focus) * room));
+		p.translate(box.center().x(), box.center().y() + slot * step);
+		p.scale(scale, scale);
+		p.setFont(font);
+		for (const auto &word : words) {
+			const auto text = word.text.trimmed();
+			const auto width = metrics.horizontalAdvance(text);
+			const auto keyword = word.keyword && keywordOn;
+			const auto progress = (lyrics.synced && active >= 0)
+				? White::Ui::Lyrics::WordProgress(word, position)
+				: (index == active)
+				? 1.
+				: 0.;
+			const auto baseline = QPointF(
+				x,
+				metrics.ascent() / 2. - 1. - 1.5 * progress * focus);
+			const auto color = [&](float64 lit) {
+				auto result = keyword
+					? anim::color(QColor(255, 255, 255), theme, focus)
+					: QColor(255, 255, 255);
+				const auto dim = keyword ? 0.65 : 0.38;
+				result.setAlphaF(std::clamp(
+					0.5 + (dim + (1. - dim) * lit - 0.5) * focus,
+					0.,
+					1.));
+				return result;
+			};
+			p.setPen(QColor(0, 0, 0, 90));
+			p.drawText(baseline + QPointF(0., 1.), text);
+			if (keyword && progress > 0. && beat > 0.) {
+				const auto spread = QPointF(1. + 1.5 * beat, 0.);
+				p.setPen(themed(110. * std::min(beat, 1.) * focus));
+				p.drawText(baseline - spread, text);
+				p.drawText(baseline + spread, text);
+			}
+			if (progress > 0. && progress < 1.) {
+				auto gradient = QLinearGradient(
+					QPointF(x, 0.),
+					QPointF(x + width, 0.));
+				gradient.setColorAt(0., color(1.));
+				gradient.setColorAt(std::max(0., progress - 0.2), color(1.));
+				gradient.setColorAt(std::min(1., progress + 0.2), color(0.));
+				gradient.setColorAt(1., color(0.));
+				p.setPen(QPen(QBrush(gradient), 1.));
+			} else {
+				p.setPen(color(progress));
+			}
+			p.drawText(baseline, text);
+			x += metrics.horizontalAdvance(word.text);
+		}
+		p.restore();
+	};
+	const auto paintRoll = [&](
+			const White::Ui::Lyrics::Data &lyrics,
+			int active,
+			float64 lineProgress,
+			int64 position,
+			float64 shift,
+			float64 share) {
+		const auto count = int(lyrics.lines.size());
+		const auto center = std::clamp(active, 0, count - 1);
+		const auto from = std::max(center - 2, 0);
+		const auto till = std::min(center + 2, count - 1);
+		for (auto i = from; i <= till; ++i) {
+			const auto slot = (i - center) + shift;
+			if (std::abs(slot) < 2.) {
+				paintLine(lyrics, active, lineProgress, position, i, slot, share);
+			}
+		}
+	};
 	p.save();
 	p.setClipRect(box.adjusted(8, 0, -8, 0), Qt::IntersectClip);
-	p.setOpacity(p.opacity() * fade);
-	p.setFont(font);
-	for (const auto &word : words) {
-		const auto text = word.text.trimmed();
-		const auto width = metrics.horizontalAdvance(text);
-		const auto keyword = word.keyword && keywordOn;
-		const auto progress = (_lyrics.synced && active >= 0)
-			? White::Ui::Lyrics::WordProgress(word, position)
-			: lit;
-		const auto baseline = QPointF(x, baselineY - 1.5 * progress * lit);
-		if (keyword && progress > 0.) {
-			const auto shift = 1. + 1.5 * beat;
-			p.setPen(QColor(0, 230, 255, int(90 * (0.4 + beat))));
-			p.drawText(baseline + QPointF(-shift, 0.), text);
-			p.setPen(QColor(255, 0, 70, int(110 * (0.4 + beat))));
-			p.drawText(baseline + QPointF(shift, 0.), text);
-		}
-		if (progress > 0. && progress < 1.) {
-			auto gradient = QLinearGradient(QPointF(x, 0.), QPointF(x + width, 0.));
-			gradient.setColorAt(0., IslandWordColor(keyword, 1.));
-			gradient.setColorAt(std::max(0., progress - 0.2), IslandWordColor(keyword, 1.));
-			gradient.setColorAt(std::min(1., progress + 0.2), IslandWordColor(keyword, 0.));
-			gradient.setColorAt(1., IslandWordColor(keyword, 0.));
-			p.setPen(QPen(QBrush(gradient), 1.));
-		} else {
-			p.setPen(IslandWordColor(keyword, progress * lit));
-		}
-		p.drawText(baseline, text);
-		x += metrics.horizontalAdvance(word.text);
+	if (leave > 0.) {
+		paintRoll(
+			_lyricsBefore,
+			_lyricsBeforeActive,
+			_lyricsBeforeProgress,
+			_lyricsBeforePosition,
+			0.,
+			leave);
+	}
+	if (hasLyrics()) {
+		const auto fade = _lyricsFade.value(1.);
+		paintRoll(
+			_lyrics,
+			_lyricsActive,
+			_lyricsProgress,
+			position,
+			(1. - fade) * _lyricsDirection,
+			_lyricsDirection ? 1. : fade);
 	}
 	p.restore();
 	p.setOpacity(base);

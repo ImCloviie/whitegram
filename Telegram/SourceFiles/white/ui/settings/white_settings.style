@@ -80,7 +80,7 @@ whitegramBypassMirrorField: InputField(defaultInputField) {
 	placeholderFont: font(13px);
 	style: defaultTextStyle;
 }
-whitegramBypassMirrorFieldMargin: margins(0px, 8px, 0px, 0px);
+whitegramBypassMirrorFieldMargin: margins(24px, 14px, 24px, 4px);
 whitegramBypassMirrorHint: FlatLabel(defaultFlatLabel) {
 	minWidth: 0px;
 	textFg: windowSubTextFg;

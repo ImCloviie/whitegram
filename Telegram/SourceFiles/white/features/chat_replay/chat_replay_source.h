@@ -26,6 +26,10 @@ struct Source {
 [[nodiscard]] Source CollectItems(
 	std::vector<not_null<HistoryItem*>> items);
 
+// Messages of a period loaded from the server, with deleted ones there.
+[[nodiscard]] Source CollectRange(
+	std::vector<not_null<HistoryItem*>> items);
+
 // A forum topic keeps its messages in its replies list, not in blocks.
 void CollectTopic(
 	not_null<Data::ForumTopic*> topic,

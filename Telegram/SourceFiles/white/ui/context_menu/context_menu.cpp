@@ -1230,12 +1230,20 @@ void AddReplaySelectedAction(
 		not_null<Ui::PopupMenu*> menu,
 		not_null<Window::SessionController*> controller,
 		const MessageIdsList &ids) {
-	if (ids.size() < 2) {
+	const auto data = &controller->session().data();
+	const auto count = ranges::count_if(ids, [&](const FullMsgId &id) {
+		const auto item = data->message(id);
+		return item && Replayable(item);
+	});
+	if (!count) {
 		return;
 	}
 	const auto weak = base::make_weak(controller);
+	const auto text = ReplayText(
+		"Реплей выделенных (%1)",
+		"Replay selected (%1)");
 	menu->addAction(
-		ReplayText("Реплей выделенных", "Replay selected"),
+		text.arg(count),
 		[=] {
 			const auto window = weak.get();
 			if (!window) {

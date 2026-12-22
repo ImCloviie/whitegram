@@ -134,6 +134,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "white/features/forward/white_forward.h"
+#include "white/features/mini_games/mini_games_panel.h"
 #include "white/ui/components/music_island.h"
 
 
@@ -2541,6 +2542,7 @@ void MainWidget::orderWidgets() {
 		_musicIsland->raise();
 		_musicIsland->refresh();
 	}
+	WhiteFeatures::MiniGames::Raise(this);
 	if (_hider) _hider->raise();
 }
 
@@ -2888,9 +2890,18 @@ void MainWidget::updateControlsGeometry() {
 				st::lineWidth,
 				shadowHeight);
 		}
+		// The mini-games panel docked beside the chat takes its width.
+		const auto gamesWidth = WhiteFeatures::MiniGames::DockWidth(
+			this,
+			thirdSectionWidth,
+			width()
+				- dialogsWidth
+				- thirdSectionWidth
+				- st::columnMinimalWidthMain);
 		const auto mainSectionWidth = width()
 			- dialogsWidth
-			- thirdSectionWidth;
+			- thirdSectionWidth
+			- gamesWidth;
 		if (_callTopBar) {
 			_callTopBar->resizeToWidth(mainSectionWidth);
 			_callTopBar->moveToLeft(dialogsWidth, 0);

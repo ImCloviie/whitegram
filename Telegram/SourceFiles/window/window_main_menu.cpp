@@ -103,6 +103,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "white/features/whitegram_crypto_charts.h"
 #include "white/features/whitegram_backend/whitegram_backend.h"
 #include "white/ui/components/music_page.h"
+#include "white/features/mini_games/mini_games_panel.h"
 #include "ui/layers/generic_box.h"
 #include "ui/wrap/padding_wrap.h"
 #include "ui/wrap/vertical_layout.h"
@@ -964,6 +965,19 @@ void MainMenu::setupMenu() {
 			WhiteUi::MusicPage::Show(window);
 			window->hideLayer(anim::type::normal);
 		});
+		if (settings.showMiniGamesInDrawer()) {
+			addAction(
+				Settings::trWhitegram(
+					QString::fromUtf8("Мини-игры"),
+					u"Mini-games"_q),
+				{ &st::menuIconBot }
+			)->setClickedCallback([=] {
+				// Hiding the layer destroys this menu and its lambda.
+				const auto window = controller;
+				WhiteFeatures::MiniGames::Show(window);
+				window->hideLayer(anim::type::normal);
+			});
+		}
 		if (settings.showLReadToggleInDrawer()) {
 			addAction(
 				tr::white_LReadMessages(),

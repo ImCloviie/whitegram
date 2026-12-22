@@ -50,7 +50,9 @@
 #include "styles/style_boxes.h"
 #include "white/ui/settings/white_builder.h"
 #include "white/ui/components/typing_animation_picker.h"
+#include "white/ui/components/karaoke_editor.h"
 #include "white/ui/components/lyrics_window.h"
+#include "white/features/music/karaoke_preset.h"
 #include "white/features/music/karaoke_style.h"
 #include "white/features/music/ytdlp.h"
 #include "ui/toast/toast.h"
@@ -3615,306 +3617,682 @@ void ShowYtDlpProxyBox(not_null<Ui::GenericBox*> box) {
 	}, field->lifetime());
 }
 
-// Look of the karaoke screen, its glass cards and the island: one stored style.
-void AddKaraokeStyleSettings(
-		SectionBuilder &builder,
-		WhiteSectionBuilder &white) {
-	using Style = ::Whitegram::Music::KaraokeStyle;
-	const auto isRu = Lang::GetInstance().id().startsWith(u"ru"_q)
-		|| Lang::GetInstance().baseId().startsWith(u"ru"_q);
-	const auto text = [=](const char *ru, const char *en) {
-		return QString::fromUtf8(isRu ? ru : en);
-	};
-	const auto title = [](const char *ru, const char *en) {
-		return trWhitegram(QString::fromUtf8(ru), QString::fromUtf8(en));
-	};
-	const auto key = [](const char *name) {
-		return u"whitegram/karaoke/"_q + QString::fromLatin1(name);
-	};
-	const auto toggle = [&](
-			const char *name,
-			const char *ru,
-			const char *en,
-			bool Style::*field,
-			const style::icon *icon) {
-		white.addToggle({
-			.id = key(name),
-			.title = title(ru, en),
-			.getter = [=] { return ::Whitegram::Music::Style().*field; },
-			.setter = [=](bool value) {
-				::Whitegram::Music::UpdateStyle([&](Style &style) {
-					style.*field = value;
-				});
-			},
-			.icon = { icon },
-		});
-	};
-	const auto slider = [&](
-			const char *name,
-			const char *ru,
-			const char *en,
-			int Style::*field,
-			int from,
-			int step,
-			int steps,
-			const QString &suffix) {
-		white.addSlider({
-			.id = key(name),
-			.title = title(ru, en),
-			.steps = steps,
-			.current = std::clamp(
-				::Whitegram::Music::Style().*field,
-				from,
-				from + step * (steps - 1)),
-			.indexToValue = [=](int index) { return from + index * step; },
-			.onFinalChanged = [=](int value) {
-				::Whitegram::Music::UpdateStyle([&](Style &style) {
-					style.*field = value;
-				});
-			},
-			.formatLabel = [=](int value) {
-				return QString::number(value) + suffix;
-			},
-		});
-	};
-	const auto choice = [&](
-			const char *name,
-			const char *ru,
-			const char *en,
-			int selected,
-			std::vector<QString> options,
-			Fn<void(int)> setter,
-			const style::icon *icon) {
-		white.addChooseButton({
-			.id = key(name),
-			.title = title(ru, en),
-			.boxTitle = title(ru, en),
-			.initialSelection = selected,
-			.options = std::move(options),
-			.setter = std::move(setter),
-			.icon = { icon },
-		});
-	};
-	const auto current = ::Whitegram::Music::Style();
-
-	builder.addSkip();
-	builder.addSubsectionTitle(title("Караоке: фон и тема", "Karaoke: background and theme"));
-	choice(
-		"theme",
-		"Откуда брать цвета",
-		"Colour source",
-		std::clamp(current.theme, 0, 3),
-		{
-			text("Обложка и настроение текста", "Cover and lyric mood"),
-			text("Только обложка", "Cover only"),
-			text("Только настроение текста", "Lyric mood only"),
-			text("Свой цвет", "Own colour"),
-		},
-		[](int index) {
-			::Whitegram::Music::UpdateStyle([&](Style &style) {
-				style.theme = index;
-			});
-		},
-		&st::menuIconPalette);
-	struct Preset {
-		const char *ru;
-		const char *en;
-		QColor color;
-	};
-	static const auto presets = std::vector<Preset>{
-		{ "Фиолетовый", "Violet", QColor(110, 80, 220) },
-		{ "Синий", "Blue", QColor(60, 110, 235) },
-		{ "Бирюзовый", "Teal", QColor(40, 180, 170) },
-		{ "Зелёный", "Green", QColor(70, 190, 100) },
-		{ "Жёлтый", "Yellow", QColor(235, 190, 50) },
-		{ "Оранжевый", "Orange", QColor(240, 130, 50) },
-		{ "Красный", "Red", QColor(225, 55, 70) },
-		{ "Розовый", "Pink", QColor(240, 100, 170) },
-		{ "Серый", "Grey", QColor(120, 120, 130) },
-	};
-	auto presetNames = std::vector<QString>();
-	auto presetIndex = 0;
-	for (auto i = 0; i != int(presets.size()); ++i) {
-		presetNames.push_back(text(presets[i].ru, presets[i].en));
-		if (presets[i].color == current.color) {
-			presetIndex = i;
-		}
-	}
-	choice(
-		"color",
-		"Свой цвет фона",
-		"Own background colour",
-		presetIndex,
-		std::move(presetNames),
-		[](int index) {
-			if (index < 0 || index >= int(presets.size())) {
-				return;
-			}
-			::Whitegram::Music::UpdateStyle([&](Style &style) {
-				style.color = presets[index].color;
-				style.theme = 3;
-			});
-		},
-		&st::menuIconPalette);
-	slider("dim", "Затемнение фона", "Background dimming", &Style::dim, 0, 5, 17, u"%"_q);
-	slider("saturation", "Насыщенность фона", "Background saturation", &Style::saturation, 0, 10, 17, u"%"_q);
-	toggle("particles", "Частицы в воздухе", "Floating particles", &Style::particles, &st::menuIconStats);
-	toggle("gpu", "Фон на видеокарте (тест, со следующего открытия)", "Backdrop on the video card (test, from the next opening)", &Style::gpu, &st::menuIconStats);
-	builder.addSkip();
-	builder.addDividerText(title(
-		"Настроение определяется по словам песни: любовь, ночь, дождь, "
-		"огонь, грусть, мрак, деньги, покой. В обычном режиме оно "
-		"подмешивается к цветам обложки.",
-		"The mood comes from the lyrics: love, night, rain, fire, sadness, "
-		"darkness, money, calm. By default it is blended into the cover "
-		"colours."));
-
-	builder.addSkip();
-	builder.addSubsectionTitle(title("Караоке: раскладка", "Karaoke: layout"));
-	choice(
-		"layout",
-		"Расположение",
-		"Arrangement",
-		std::clamp(current.layout, 0, 2),
-		{
-			text("Карточки слева, текст справа", "Cards left, lyrics right"),
-			text("Текст слева, карточки справа", "Lyrics left, cards right"),
-			text("Только текст", "Lyrics only"),
-		},
-		[](int index) {
-			::Whitegram::Music::UpdateStyle([&](Style &style) {
-				style.layout = index;
-			});
-		},
-		&st::menuIconPin);
-	toggle("cover", "Карточка «Сейчас играет»", "\"Now playing\" card", &Style::cover, &st::menuIconPhoto);
-	toggle("coverGlass", "«Сейчас играет» стеклом", "\"Now playing\" as glass", &Style::coverGlass, &st::menuIconPalette);
-	toggle("player", "Карточка плеера", "Player card", &Style::player, &st::menuIconSoundOn);
-	toggle("widgets", "Виджеты под плеером", "Widgets under the player", &Style::widgets, &st::menuIconStats);
-	toggle("pill", "Островок сверху", "Top island", &Style::pill, &st::menuIconPin);
-	toggle("statusBar", "Строка состояния", "Status bar", &Style::statusBar, &st::menuIconStats);
-	toggle("toasts", "Уведомления по словам песни", "Notifications from the lyrics", &Style::toasts, &st::menuIconUnmute);
-	toggle("centered", "Текст по центру", "Centred lyrics", &Style::centered, &st::menuIconPalette);
-	white.addSettingToggle({
-		.id = key("neighbourBlur"),
-		.title = title("Размывать соседние строки", "Blur the neighbouring lines"),
-		.getter = &WhiteSettings::musicLyricsBlur,
-		.setter = &WhiteSettings::setMusicLyricsBlur,
-		.icon = { &st::menuIconPalette },
-	});
-
-	builder.addSkip();
-	builder.addSubsectionTitle(title("Жидкое стекло", "Liquid glass"));
-	toggle("refraction", "Преломление по краям", "Refraction at the edges", &Style::refraction, &st::menuIconPalette);
-	toggle("rim", "Светящаяся кромка", "Lit rim", &Style::rim, &st::menuIconPalette);
-	slider("glassTint", "Плотность стекла", "Glass density", &Style::glassTint, 0, 2, 21, u"%"_q);
-	slider("glassBlur", "Размытие под стеклом", "Blur under the glass", &Style::glassBlur, 0, 1, 13, QString());
-	slider("glassRadius", "Скругление карточек", "Card rounding", &Style::glassRadius, 8, 2, 21, QString());
-
-	builder.addSkip();
-	builder.addSubsectionTitle(title("Виджеты", "Widgets"));
-	const auto groups = std::array<std::pair<const char*, const char*>, 6>{{
-		{ "Здоровье", "Health" },
-		{ "Время", "Time" },
-		{ "Люди", "People" },
-		{ "Места", "Places" },
-		{ "Музыка", "Music" },
-		{ "Вещи", "Things" },
-	}};
-	for (auto i = 0; i != int(groups.size()); ++i) {
-		white.addToggle({
-			.id = key("group") + QString::number(i),
-			.title = title(groups[i].first, groups[i].second),
-			.getter = [=] {
-				return !(::Whitegram::Music::Style().hiddenGroups & (1 << i));
-			},
-			.setter = [=](bool value) {
-				::Whitegram::Music::UpdateStyle([&](Style &style) {
-					style.hiddenGroups = value
-						? (style.hiddenGroups & ~(1 << i))
-						: (style.hiddenGroups | (1 << i));
-				});
-			},
-			.icon = { &st::menuIconStats },
-		});
-	}
-	const auto &widgets = WhiteUi::LyricsWindow::Widgets();
-	const auto pin = [&](
-			const char *name,
-			const char *ru,
-			const char *en,
-			int Style::*field) {
-		auto names = std::vector<QString>{ text("По тексту песни", "Follow the lyrics") };
-		auto selected = 0;
-		for (auto i = 0; i != int(widgets.size()); ++i) {
-			names.push_back(text(widgets[i].ru, widgets[i].en));
-			if (widgets[i].id == current.*field) {
-				selected = i + 1;
-			}
-		}
-		choice(name, ru, en, selected, std::move(names), [=](int index) {
-			const auto &list = WhiteUi::LyricsWindow::Widgets();
-			const auto id = (index > 0 && index <= int(list.size()))
-				? list[index - 1].id
-				: 0;
-			::Whitegram::Music::UpdateStyle([&](Style &style) {
-				style.*field = id;
-			});
-		}, &st::menuIconPin);
-	};
-	pin("leftWidget", "Левый виджет", "Left widget", &Style::leftWidget);
-	pin("rightWidget", "Правый виджет", "Right widget", &Style::rightWidget);
-	slider("rotation", "Смена виджетов", "Widget rotation", &Style::rotation, 2, 1, 19, text(" с", " s"));
-	builder.addSkip();
-	builder.addDividerText(title(
-		"Виджеты выбираются по словам песни. Выключенная группа "
-		"заменяется другой, закреплённый виджет не меняется.",
-		"Widgets follow the words of the song. A disabled group is "
-		"replaced by another one, a pinned widget stays."));
-
-	builder.addSkip();
-	builder.addSubsectionTitle(title("Вид островка", "Island look"));
-	slider("islandScale", "Размер островка", "Island size", &Style::islandScale, 80, 5, 15, u"%"_q);
-	toggle("islandGlass", "Стекло вместо фона", "Glass instead of the fill", &Style::islandGlass, &st::menuIconPalette);
-	slider("islandGlassTint", "Плотность стекла островка", "Island glass density", &Style::islandGlassTint, 0, 5, 19, u"%"_q);
+// The value of the karaoke look as a label that follows every change of it.
+template <typename Value>
+[[nodiscard]] rpl::producer<QString> KaraokeStyleLabel(Value &&value) {
+	return rpl::single(rpl::empty) | rpl::then(
+		::Whitegram::Music::StyleChanges()
+	) | rpl::map([=] {
+		return value(::Whitegram::Music::Style());
+	}) | rpl::distinct_until_changed();
 }
 
-const auto kWhitegramMusicIslandMeta = BuildHelper({
-	.id = WhitegramMusicIsland::Id(),
-	.parentId = MainId(),
-	.title = QString::fromUtf8("Музыкальный островок"),
-	.icon = &st::menuIconSoundOn,
-}, [](SectionBuilder &builder) {
-	auto white = WhiteSectionBuilder(builder);
-	const auto settings = &WhiteSettings::getInstance();
+[[nodiscard]] QString RuEn(const char *ru, const char *en) {
+	const auto isRu = Lang::GetInstance().id().startsWith(u"ru"_q)
+		|| Lang::GetInstance().baseId().startsWith(u"ru"_q);
+	return QString::fromUtf8(isRu ? ru : en);
+}
 
-	builder.addSkip();
-	white.addSettingToggle({
-		.id = u"whitegram/musicIslandEnabled"_q,
+// Ready looks first, then the user's own ones.
+[[nodiscard]] std::vector<::Whitegram::Music::KaraokePreset> KaraokeLooks() {
+	auto result = ::Whitegram::Music::BuiltinKaraokePresets();
+	for (auto &file : ::Whitegram::Music::LoadKaraokePresets(WhiteUi::KaraokePresetsFolder())) {
+		result.push_back(std::move(file.preset));
+	}
+	return result;
+}
+
+[[nodiscard]] int KaraokeLookIndex(
+		const std::vector<::Whitegram::Music::KaraokePreset> &looks,
+		const ::Whitegram::Music::KaraokeStyle &style) {
+	const auto i = ranges::find_if(looks, [&](const auto &look) {
+		return ::Whitegram::Music::AppliedKaraokePreset(style, look.style) == style;
+	});
+	return (i == end(looks)) ? -1 : int(i - begin(looks));
+}
+
+[[nodiscard]] QString KaraokeRenderName(int render) {
+	return (render == 1)
+		? RuEn("Видеокарта", "Video card")
+		: (render == 2)
+		? RuEn("Процессор", "Processor")
+		: RuEn("Авто", "Auto");
+}
+
+void AddKaraokeSettings(SectionBuilder &builder) {
+	const auto controller = builder.controller();
+	builder.addSubsectionTitle(trWhitegram(
+		QString::fromUtf8("Караоке"),
+		QString("Karaoke")));
+	builder.addButton({
+		.id = u"whitegram/karaokeEditor"_q,
 		.title = trWhitegram(
-			QString::fromUtf8("Музыкальный островок"),
-			QString("Music island")),
-		.getter = &WhiteSettings::musicIslandEnabled,
-		.setter = &WhiteSettings::setMusicIslandEnabled,
-		.icon = { &st::menuIconSoundOn },
+			QString::fromUtf8("Настроить внешний вид"),
+			QString("Customize the look")),
+		.icon = { &st::menuIconPalette },
+		.onClick = [=] {
+			if (controller) {
+				WhiteUi::ShowKaraokeEditor(controller);
+			}
+		},
 		.keywords = {
-			u"music"_q,
-			u"island"_q,
-			u"player"_q,
-			QString::fromUtf8("музыка"),
-			QString::fromUtf8("островок"),
-			QString::fromUtf8("плеер"),
+			u"karaoke"_q,
+			u"editor"_q,
+			u"glass"_q,
+			u"widget"_q,
+			QString::fromUtf8("караоке"),
+			QString::fromUtf8("редактор"),
+			QString::fromUtf8("стекло"),
+			QString::fromUtf8("виджет"),
+			QString::fromUtf8("затемнение"),
+			QString::fromUtf8("насыщенность"),
+			QString::fromUtf8("частицы"),
+			QString::fromUtf8("эффекты"),
+			QString::fromUtf8("размытие"),
+		},
+	});
+	builder.addButton({
+		.id = u"whitegram/karaoke/look"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Готовый вид"),
+			QString("Ready look")),
+		.icon = { &st::menuIconPhoto },
+		.label = rpl::single(rpl::empty) | rpl::then(
+			WhiteUi::KaraokePresetsChanges()
+		) | rpl::map([] {
+			return KaraokeStyleLabel([looks = KaraokeLooks()](const auto &style) {
+				const auto index = KaraokeLookIndex(looks, style);
+				return (index < 0) ? RuEn("Свой", "Own") : looks[index].name;
+			});
+		}) | rpl::flatten_latest(),
+		.onClick = [=] {
+			if (!controller) {
+				return;
+			}
+			controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+				const auto looks = KaraokeLooks();
+				auto names = std::vector<QString>();
+				for (const auto &look : looks) {
+					names.push_back(look.name);
+				}
+				SingleChoiceBox(box, {
+					.title = trWhitegram(
+						QString::fromUtf8("Готовый вид"),
+						QString("Ready look")),
+					.options = names,
+					.initialSelection = KaraokeLookIndex(looks, ::Whitegram::Music::Style()),
+					.callback = [=](int index) {
+						::Whitegram::Music::UpdateStyle([&](auto &style) {
+							style = ::Whitegram::Music::AppliedKaraokePreset(style, looks[index].style);
+						});
+					},
+				});
+			}));
+		},
+		.keywords = {
+			u"preset"_q,
+			QString::fromUtf8("пресет"),
+			QString::fromUtf8("тема"),
+		},
+	});
+	builder.addButton({
+		.id = u"whitegram/karaoke/render"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Чем рисовать"),
+			QString("Rendered by")),
+		.icon = { &st::menuIconStats },
+		.label = KaraokeStyleLabel([](const auto &style) {
+			return KaraokeRenderName(style.render);
+		}),
+		.onClick = [=] {
+			if (!controller) {
+				return;
+			}
+			controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+				SingleChoiceBox(box, {
+					.title = trWhitegram(
+						QString::fromUtf8("Чем рисовать караоке"),
+						QString("What renders the karaoke")),
+					.options = std::vector<QString>{
+						RuEn("Авто", "Auto"),
+						RuEn("Видеокарта", "Video card"),
+						RuEn("Процессор", "Processor"),
+					},
+					.initialSelection = std::clamp(::Whitegram::Music::Style().render, 0, 2),
+					.callback = [=](int index) {
+						::Whitegram::Music::UpdateStyle([&](auto &style) {
+							style.render = index;
+						});
+					},
+				});
+				box->addRow(
+					object_ptr<Ui::FlatLabel>(
+						box,
+						RuEn(
+							"Авто берёт видеокарту, если она подходит: с ней караоке идёт плавнее. Процессор выручит, если картинка мигает или пропадает.",
+							"Auto takes the video card when it fits: the karaoke runs smoother. Pick the processor if the picture flickers or disappears."),
+						st::whitegramBypassMirrorHint),
+					st::whitegramBypassMirrorFieldMargin);
+			}));
+		},
+		.keywords = {
+			u"gpu"_q,
+			u"fps"_q,
+			QString::fromUtf8("видеокарта"),
+			QString::fromUtf8("процессор"),
+			QString::fromUtf8("отрисовка"),
 		},
 	});
 	builder.addSkip();
 	builder.addDividerText(trWhitegram(
-		QString::fromUtf8(
-			"Плавающий плеер поверх чата. Появляется, когда играет "
-			"музыка, и раскрывается при наведении или клике."),
-		QString(
-			"A floating player over the chat. It appears while music is "
-			"playing and expands on hover or click.")));
+		QString::fromUtf8("Карточки, цвета, стекло, виджеты и эффекты меняются в редакторе: результат сразу на экране."),
+		QString("Cards, colours, glass, widgets and effects are changed in the editor, right on the screen.")));
+	builder.addSkip();
+}
 
+const auto kWhitegramMusicIslandLookMeta = BuildHelper({
+	.id = WhitegramMusicIslandLook::Id(),
+	.parentId = WhitegramMusicIsland::Id(),
+	.title = QString::fromUtf8("Вид и поведение островка"),
+	.icon = &st::menuIconPalette,
+}, [](SectionBuilder &builder) {
+	auto white = WhiteSectionBuilder(builder);
+	const auto settings = &WhiteSettings::getInstance();
+	builder.addSkip();
+	builder.addSubsectionTitle(trWhitegram(
+		QString::fromUtf8("Вид"),
+		QString("Look")));
+	white.addSlider({
+		.id = u"whitegram/karaoke/islandScale"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Размер"),
+			QString("Size")),
+		.steps = 15,
+		.current = std::clamp(::Whitegram::Music::Style().islandScale, 80, 150),
+		.indexToValue = [](int index) { return 80 + index * 5; },
+		.onFinalChanged = [](int value) {
+			::Whitegram::Music::UpdateStyle([&](auto &style) {
+				style.islandScale = value;
+			});
+		},
+		.formatLabel = [](int value) {
+			return QString::number(value) + u'%';
+		},
+	});
+	white.addSettingToggle({
+		.id = u"whitegram/musicIslandCoverColors"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Цвета из обложки"),
+			QString("Colours from the cover art")),
+		.getter = &WhiteSettings::musicIslandCoverColors,
+		.setter = &WhiteSettings::setMusicIslandCoverColors,
+		.icon = { &st::menuIconChangeColors },
+		.keywords = {
+			u"cover"_q,
+			u"color"_q,
+			QString::fromUtf8("обложка"),
+			QString::fromUtf8("цвет"),
+		},
+	});
+	white.addSettingToggle({
+		.id = u"whitegram/musicIslandBlurCover"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Размытая обложка на фоне"),
+			QString("Blurred cover behind the player")),
+		.getter = &WhiteSettings::musicIslandBlurCover,
+		.setter = &WhiteSettings::setMusicIslandBlurCover,
+		.icon = { &st::menuIconPhoto },
+		.keywords = {
+			u"blur"_q,
+			u"background"_q,
+			QString::fromUtf8("размытие"),
+			QString::fromUtf8("фон"),
+		},
+		.shown = MusicIslandFlagValue(
+			&WhiteSettings::musicIslandCoverColors,
+			&WhiteSettings::musicIslandCoverColorsChanges),
+	});
+	white.addSettingToggle({
+		.id = u"whitegram/musicIslandEqualizer"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Эквалайзер в свёрнутом виде"),
+			QString("Equalizer when collapsed")),
+		.getter = &WhiteSettings::musicIslandEqualizer,
+		.setter = &WhiteSettings::setMusicIslandEqualizer,
+		.icon = { &st::menuIconStats },
+		.keywords = {
+			u"equalizer"_q,
+			u"visualizer"_q,
+			QString::fromUtf8("эквалайзер"),
+			QString::fromUtf8("визуализатор"),
+		},
+	});
+	white.addToggle({
+		.id = u"whitegram/karaoke/islandGlass"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Стеклянный фон"),
+			QString("Glass background")),
+		.getter = [] { return ::Whitegram::Music::Style().islandGlass; },
+		.setter = [](bool value) {
+			::Whitegram::Music::UpdateStyle([&](auto &style) {
+				style.islandGlass = value;
+			});
+		},
+		.icon = { &st::menuIconPalette },
+		.keywords = { u"glass"_q, QString::fromUtf8("стекло") },
+	});
+	builder.scope([&] {
+		white.addSlider({
+			.id = u"whitegram/karaoke/islandGlassTint"_q,
+			.title = trWhitegram(
+				QString::fromUtf8("Плотность стекла"),
+				QString("Glass density")),
+			.steps = 19,
+			.current = std::clamp(::Whitegram::Music::Style().islandGlassTint, 0, 90),
+			.indexToValue = [](int index) { return index * 5; },
+			.onFinalChanged = [](int value) {
+				::Whitegram::Music::UpdateStyle([&](auto &style) {
+					style.islandGlassTint = value;
+				});
+			},
+			.formatLabel = [](int value) {
+				return QString::number(value) + u'%';
+			},
+		});
+	}, rpl::single(rpl::empty) | rpl::then(
+		::Whitegram::Music::StyleChanges()
+	) | rpl::map([] {
+		return ::Whitegram::Music::Style().islandGlass;
+	}) | rpl::distinct_until_changed());
+	builder.addButton({
+		.id = u"whitegram/musicIslandCustomBackgroundChoose"_q,
+		.altIds = { u"whitegram/musicIslandCustomBackgroundEnabled"_q },
+		.title = MusicIslandHasBackgroundValue(
+		) | rpl::map([](bool has) {
+			const auto id = Lang::GetInstance().id();
+			const auto ru = id.startsWith(u"ru"_q)
+				|| Lang::GetInstance().baseId().startsWith(u"ru"_q);
+			return has
+				? (ru ? QString::fromUtf8("Свой фон") : QString("Custom background"))
+				: (ru ? QString::fromUtf8("Выбрать свой фон…") : QString("Choose a background…"));
+		}),
+		.icon = { &st::menuIconPhotoSet },
+		.label = rpl::combine(
+			MusicIslandHasBackgroundValue(),
+			WhiteSettings::getInstance().musicIslandCustomBackgroundPathValue()
+		) | rpl::map([](bool has, const QString &path) {
+			return has ? MusicIslandBackgroundCurrentText(path) : QString();
+		}),
+		.onClick = [=] {
+			const auto filters = u"Image files (*.png *.jpg *.jpeg *.webp *.bmp *.gif);;"_q
+				+ FileDialog::AllFilesFilter();
+			FileDialog::GetOpenPath(
+				Core::App().getFileDialogParent(),
+				u"Open image file"_q,
+				filters,
+				[=](const FileDialog::OpenResult &result) {
+					if (result.paths.isEmpty()) {
+						return;
+					}
+					auto &backgroundSettings = WhiteSettings::getInstance();
+					backgroundSettings.setMusicIslandCustomBackgroundPath(
+						result.paths.front());
+					backgroundSettings.setMusicIslandCustomBackgroundEnabled(true);
+				});
+		},
+		.keywords = {
+			u"background"_q,
+			u"image"_q,
+			u"photo"_q,
+			QString::fromUtf8("фон"),
+			QString::fromUtf8("картинка"),
+			QString::fromUtf8("фото"),
+		},
+	});
+	builder.scope([&] {
+		white.addChooseButton({
+			.id = u"whitegram/musicIslandCustomBackgroundMode"_q,
+			.title = trWhitegram(
+				QString::fromUtf8("Размещение фона"),
+				QString("Background fit")),
+			.boxTitle = trWhitegram(
+				QString::fromUtf8("Размещение фона"),
+				QString("Background fit")),
+			.initialSelection = settings->musicIslandCustomBackgroundMode(),
+			.options = MusicIslandBackgroundModeOptions(),
+			.setter = [](int index) {
+				WhiteSettings::getInstance().setMusicIslandCustomBackgroundMode(index);
+			},
+			.icon = { &st::menuIconPhoto },
+			.keywords = {
+				u"fit"_q,
+				u"fill"_q,
+				u"stretch"_q,
+				QString::fromUtf8("заполнение"),
+				QString::fromUtf8("вписать"),
+				QString::fromUtf8("растянуть"),
+			},
+		});
+		white.addSettingToggle({
+			.id = u"whitegram/musicIslandCustomBackgroundBlur"_q,
+			.title = trWhitegram(
+				QString::fromUtf8("Размыть фон"),
+				QString("Blur the background")),
+			.getter = &WhiteSettings::musicIslandCustomBackgroundBlur,
+			.setter = &WhiteSettings::setMusicIslandCustomBackgroundBlur,
+			.icon = { &st::menuIconPhoto },
+			.keywords = {
+				u"blur"_q,
+				QString::fromUtf8("размытие"),
+				QString::fromUtf8("блюр"),
+			},
+		});
+		white.addSlider({
+			.id = u"whitegram/musicIslandCustomBackgroundOpacity"_q,
+			.title = trWhitegram(
+				QString::fromUtf8("Непрозрачность"),
+				QString("Opacity")),
+			.steps = 101,
+			.current = settings->musicIslandCustomBackgroundOpacity(),
+			.indexToValue = [](int index) { return index; },
+			.onFinalChanged = [](int value) {
+				WhiteSettings::getInstance().setMusicIslandCustomBackgroundOpacity(value);
+			},
+			.formatLabel = [](int value) {
+				return QString::number(value) + u'%';
+			},
+			.keywords = { u"opacity"_q, QString::fromUtf8("прозрачность") },
+		});
+		white.addSlider({
+			.id = u"whitegram/musicIslandCustomBackgroundDim"_q,
+			.title = trWhitegram(
+				QString::fromUtf8("Затемнение"),
+				QString("Dimming")),
+			.steps = 101,
+			.current = settings->musicIslandCustomBackgroundDim(),
+			.indexToValue = [](int index) { return index; },
+			.onFinalChanged = [](int value) {
+				WhiteSettings::getInstance().setMusicIslandCustomBackgroundDim(value);
+			},
+			.formatLabel = [](int value) {
+				return QString::number(value) + u'%';
+			},
+			.keywords = { u"dim"_q, QString::fromUtf8("затемнение") },
+		});
+		builder.addButton({
+			.id = u"whitegram/musicIslandCustomBackgroundReset"_q,
+			.title = trWhitegram(
+				QString::fromUtf8("Убрать свой фон"),
+				QString("Remove custom background")),
+			.st = &st::settingsAttentionButtonWithIcon,
+			.icon = { &st::menuIconDeleteAttention },
+			.onClick = [=] {
+				auto &backgroundSettings = WhiteSettings::getInstance();
+				backgroundSettings.setMusicIslandCustomBackgroundEnabled(false);
+				backgroundSettings.setMusicIslandCustomBackgroundPath(QString());
+			},
+		});
+	}, MusicIslandHasBackgroundValue());
+	builder.addSkip();
+	builder.addDivider();
+	builder.addSkip();
+	builder.addSubsectionTitle(trWhitegram(
+		QString::fromUtf8("Поведение"),
+		QString("Behaviour")));
+	white.addSettingToggle({
+		.id = u"whitegram/musicIslandClickOpensTrack"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Клик по названию открывает трек"),
+			QString("Clicking the title opens the track")),
+		.getter = &WhiteSettings::musicIslandClickOpensTrack,
+		.setter = &WhiteSettings::setMusicIslandClickOpensTrack,
+		.icon = { &st::menuIconShowInChat },
+		.keywords = {
+			u"click"_q,
+			u"track"_q,
+			QString::fromUtf8("клик"),
+			QString::fromUtf8("трек"),
+		},
+	});
+	white.addSettingToggle({
+		.id = u"whitegram/musicIslandHideTopBar"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Скрывать обычный плеер"),
+			QString("Hide the regular player bar")),
+		.getter = &WhiteSettings::musicIslandHideTopBar,
+		.setter = &WhiteSettings::setMusicIslandHideTopBar,
+		.icon = { &st::menuIconCaptionHide },
+		.keywords = {
+			u"topbar"_q,
+			u"player"_q,
+			QString::fromUtf8("полоса"),
+			QString::fromUtf8("плеер"),
+		},
+	});
+	white.addSettingToggle({
+		.id = u"whitegram/musicIslandLocked"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Запретить перетаскивание"),
+			QString("Disable dragging")),
+		.getter = &WhiteSettings::musicIslandLocked,
+		.setter = &WhiteSettings::setMusicIslandLocked,
+		.icon = { &st::menuIconLock },
+		.keywords = {
+			u"lock"_q,
+			u"pin"_q,
+			u"fixed"_q,
+			QString::fromUtf8("закрепить"),
+			QString::fromUtf8("зафиксировать"),
+			QString::fromUtf8("позиция"),
+		},
+	});
+	builder.addSkip();
+	builder.addDividerText(trWhitegram(
+		QString::fromUtf8("Островок можно перетащить мышью в любое место окна, он там и останется."),
+		QString("Drag the island anywhere in the window, it stays where you drop it.")));
+	builder.addSkip();
+	builder.addSkip();
+});
+
+const auto kWhitegramMusicLyricsMeta = BuildHelper({
+	.id = WhitegramMusicLyrics::Id(),
+	.parentId = WhitegramMusicIsland::Id(),
+	.title = QString::fromUtf8("Подробнее о тексте песни"),
+	.icon = &st::menuIconTranslate,
+}, [](SectionBuilder &builder) {
+	auto white = WhiteSectionBuilder(builder);
+	builder.addSkip();
+	builder.addSubsectionTitle(trWhitegram(
+		QString::fromUtf8("Где показывать"),
+		QString("Where to show")));
+	white.addSettingToggle({
+		.id = u"whitegram/musicLyricsShowInIsland"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Панель текста в островке"),
+			QString("Lyrics panel in the island")),
+		.getter = &WhiteSettings::musicLyricsShowInIsland,
+		.setter = &WhiteSettings::setMusicLyricsShowInIsland,
+		.icon = { &st::menuIconExpand },
+		.keywords = {
+			u"panel"_q,
+			QString::fromUtf8("панель"),
+		},
+	});
+	white.addSettingToggle({
+		.id = u"whitegram/musicLyricsFloatingLine"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Строка текста в свёрнутом виде"),
+			QString("Lyrics line when collapsed")),
+		.getter = &WhiteSettings::musicLyricsFloatingLine,
+		.setter = &WhiteSettings::setMusicLyricsFloatingLine,
+		.icon = { &st::menuIconShowInChat },
+		.keywords = {
+			u"line"_q,
+			QString::fromUtf8("строка"),
+		},
+	});
+	white.addSettingToggle({
+		.id = u"whitegram/musicLyricsKaraokeButton"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Кнопка окна караоке"),
+			QString("Karaoke window button")),
+		.getter = &WhiteSettings::musicLyricsKaraokeButton,
+		.setter = &WhiteSettings::setMusicLyricsKaraokeButton,
+		.icon = { &st::menuIconUnmute },
+		.keywords = {
+			u"window"_q,
+			u"karaoke"_q,
+			QString::fromUtf8("окно"),
+			QString::fromUtf8("караоке"),
+		},
+	});
+	builder.addSkip();
+	builder.addDividerText(trWhitegram(
+		QString::fromUtf8("Текст берётся с LRCLIB и NetEase. Клик по панели текста открывает караоке на весь экран."),
+		QString("Lyrics come from LRCLIB and NetEase. Click the lyrics panel for full-screen karaoke.")));
+	builder.addSkip();
+	builder.addSubsectionTitle(trWhitegram(
+		QString::fromUtf8("На экране караоке"),
+		QString("On the karaoke screen")));
+	white.addSettingToggle({
+		.id = u"whitegram/musicLyricsKeyword"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Выделять ключевое слово"),
+			QString("Highlight the key word")),
+		.getter = &WhiteSettings::musicLyricsKeyword,
+		.setter = &WhiteSettings::setMusicLyricsKeyword,
+		.icon = { &st::menuIconPalette },
+		.keywords = {
+			u"keyword"_q,
+			u"glitch"_q,
+			QString::fromUtf8("ключевое"),
+			QString::fromUtf8("слово"),
+		},
+	});
+	white.addSettingToggle({
+		.id = u"whitegram/musicLyricsBassPulse"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Пульсация фона под бас"),
+			QString("Background pulses with the bass")),
+		.getter = &WhiteSettings::musicLyricsBassPulse,
+		.setter = &WhiteSettings::setMusicLyricsBassPulse,
+		.icon = { &st::menuIconStats },
+		.keywords = {
+			u"bass"_q,
+			u"pulse"_q,
+			QString::fromUtf8("бас"),
+			QString::fromUtf8("пульс"),
+		},
+	});
+	white.addSettingToggle({
+		.id = u"whitegram/musicLyricsChorus"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Находить припев"),
+			QString("Detect the chorus")),
+		.getter = &WhiteSettings::musicLyricsChorus,
+		.setter = &WhiteSettings::setMusicLyricsChorus,
+		.icon = { &st::menuIconUnmute },
+		.keywords = {
+			u"chorus"_q,
+			u"hook"_q,
+			QString::fromUtf8("припев"),
+		},
+	});
+	white.addSettingToggle({
+		.id = u"whitegram/karaoke/neighbourBlur"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Размывать соседние строки"),
+			QString("Blur the neighbouring lines")),
+		.getter = &WhiteSettings::musicLyricsBlur,
+		.setter = &WhiteSettings::setMusicLyricsBlur,
+		.icon = { &st::menuIconPalette },
+	});
+	const auto weatherController = builder.controller();
+	builder.addButton({
+		.id = u"whitegram/musicWeatherCity"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Город для погоды"),
+			QString("Weather city")),
+		.icon = { &st::menuIconPhoto },
+		.label = WhiteSettings::getInstance().musicWeatherCityValue(
+		) | rpl::map([](const QString &city) {
+			return city.isEmpty() ? QString::fromUtf8("По IP-адресу") : city;
+		}),
+		.onClick = [=] {
+			if (weatherController) {
+				weatherController->show(Box(ShowWeatherCityBox));
+			}
+		},
+		.keywords = {
+			u"weather"_q,
+			u"city"_q,
+			QString::fromUtf8("погода"),
+			QString::fromUtf8("город"),
+		},
+	});
+	builder.addButton({
+		.id = u"whitegram/musicKaraokeCover"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Картинка «Сейчас играет»"),
+			QString("\"Now playing\" image")),
+		.icon = { &st::menuIconPhotoSet },
+		.label = WhiteSettings::getInstance().musicKaraokeCoverPathValue(
+		) | rpl::map([](const QString &path) {
+			return path.isEmpty()
+				? QString::fromUtf8("Обложка трека")
+				: MusicIslandBackgroundCurrentText(path);
+		}),
+		.onClick = [=] {
+			const auto filters = u"Image files (*.png *.jpg *.jpeg *.webp *.bmp *.gif);;"_q
+				+ FileDialog::AllFilesFilter();
+			FileDialog::GetOpenPath(
+				Core::App().getFileDialogParent(),
+				u"Open image file"_q,
+				filters,
+				[=](const FileDialog::OpenResult &result) {
+					if (!result.paths.isEmpty()) {
+						WhiteSettings::getInstance().setMusicKaraokeCoverPath(
+							result.paths.front());
+					}
+				});
+		},
+		.keywords = {
+			u"cover"_q,
+			u"image"_q,
+			QString::fromUtf8("картинка"),
+			QString::fromUtf8("обложка"),
+			QString::fromUtf8("караоке"),
+		},
+	});
+	builder.addButton({
+		.id = u"whitegram/musicKaraokeCoverReset"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Вернуть обложку трека"),
+			QString("Use the track cover")),
+		.st = &st::settingsAttentionButtonWithIcon,
+		.icon = { &st::menuIconDeleteAttention },
+		.onClick = [=] {
+			WhiteSettings::getInstance().setMusicKaraokeCoverPath(QString());
+		},
+		.shown = WhiteSettings::getInstance().musicKaraokeCoverPathValue(
+		) | rpl::map([](const QString &path) { return !path.isEmpty(); }),
+	});
+	builder.addSkip();
+	builder.addDividerText(trWhitegram(
+		QString::fromUtf8("Картинка заменяет обложку на карточке «Сейчас играет». Лучше всего 1440×640, минимум 720×320."),
+		QString("The image replaces the cover on the \"Now playing\" card. 1440×640 fits best, 720×320 at least.")));
+	builder.addSkip();
+	builder.addSkip();
+});
+
+const auto kWhitegramMusicSearchMeta = BuildHelper({
+	.id = WhitegramMusicSearch::Id(),
+	.parentId = WhitegramMusicIsland::Id(),
+	.title = QString::fromUtf8("Поиск музыки в интернете"),
+	.icon = &st::menuIconSearch,
+}, [](SectionBuilder &builder) {
+	auto white = WhiteSectionBuilder(builder);
+	const auto settings = &WhiteSettings::getInstance();
 	builder.addSkip();
 	white.addSettingToggle({
 		.id = u"whitegram/musicYtDlpEnabled"_q,
@@ -3952,23 +4330,115 @@ const auto kWhitegramMusicIslandMeta = BuildHelper({
 	});
 	builder.addSkip();
 	builder.addDividerText(trWhitegram(
-		QString::fromUtf8(
-			"YouTube, SoundCloud и ссылки с других сайтов в поиске "
-			"музыки. Программа yt-dlp (23 МБ, лицензия GPLv3+) "
-			"скачивается с github.com по вашей кнопке и проверяется "
-			"по SHA-256. Треки качаются с вашего адреса."),
-		QString(
-			"YouTube, SoundCloud and links from other sites in the music "
-			"search. The yt-dlp program (23 MB, GPLv3+ licence) is "
-			"downloaded from github.com when you press the button and is "
-			"checked by SHA-256. Tracks are fetched from your address.")));
+		QString::fromUtf8("YouTube, SoundCloud и ссылки с других сайтов в поиске музыки. Программа yt-dlp (23 МБ, лицензия GPLv3+) скачивается с github.com по вашей кнопке и проверяется по SHA-256. Треки качаются с вашего адреса."),
+		QString("YouTube, SoundCloud and links from other sites in the music search. The yt-dlp program (23 MB, GPLv3+ licence) is downloaded from github.com when you press the button and is checked by SHA-256. Tracks are fetched from your address.")));
+	builder.addSkip();
+	builder.addSkip();
+});
+
+const auto kWhitegramMusicIslandMeta = BuildHelper({
+	.id = WhitegramMusicIsland::Id(),
+	.parentId = MainId(),
+	.title = QString::fromUtf8("Музыкальный островок"),
+	.icon = &st::menuIconSoundOn,
+}, [](SectionBuilder &builder) {
+	auto white = WhiteSectionBuilder(builder);
+	const auto settings = &WhiteSettings::getInstance();
+
+	builder.addSkip();
+	white.addSettingToggle({
+		.id = u"whitegram/musicIslandEnabled"_q,
+		.title = trWhitegram(
+			QString::fromUtf8("Музыкальный островок"),
+			QString("Music island")),
+		.getter = &WhiteSettings::musicIslandEnabled,
+		.setter = &WhiteSettings::setMusicIslandEnabled,
+		.icon = { &st::menuIconSoundOn },
+		.keywords = {
+			u"music"_q,
+			u"island"_q,
+			u"player"_q,
+			QString::fromUtf8("музыка"),
+			QString::fromUtf8("островок"),
+			QString::fromUtf8("плеер"),
+		},
+	});
+	builder.addSkip();
+	builder.addDividerText(trWhitegram(
+		QString::fromUtf8("Плавающий плеер поверх чата. Появляется, когда играет музыка."),
+		QString("A floating player over the chat. It appears while music is playing.")));
+	builder.addSkip();
+	AddKaraokeSettings(builder);
 
 	builder.scope([&] {
+		builder.addSubsectionTitle(trWhitegram(
+			QString::fromUtf8("Текст песни"),
+			QString("Lyrics")));
+		white.addSettingToggle({
+			.id = u"whitegram/musicLyricsEnabled"_q,
+			.title = trWhitegram(
+				QString::fromUtf8("Показывать текст песни"),
+				QString("Show lyrics")),
+			.getter = &WhiteSettings::musicLyricsEnabled,
+			.setter = &WhiteSettings::setMusicLyricsEnabled,
+			.icon = { &st::menuIconTranslate },
+			.keywords = {
+				u"lyrics"_q,
+				u"text"_q,
+				u"karaoke"_q,
+				QString::fromUtf8("текст"),
+				QString::fromUtf8("лирика"),
+				QString::fromUtf8("караоке"),
+			},
+		});
+		builder.scope([&] {
+			white.addSettingToggle({
+				.id = u"whitegram/musicLyricsTranslate"_q,
+				.title = trWhitegram(
+					QString::fromUtf8("Перевод текста"),
+					QString("Lyrics translation")),
+				.getter = &WhiteSettings::musicLyricsTranslate,
+				.setter = &WhiteSettings::setMusicLyricsTranslate,
+				.icon = { &st::menuIconTranslate },
+				.keywords = {
+					u"translate"_q,
+					u"translation"_q,
+					QString::fromUtf8("перевод"),
+				},
+			});
+			white.addSlider({
+				.id = u"whitegram/musicLyricsFontScale"_q,
+				.title = trWhitegram(
+					QString::fromUtf8("Размер текста"),
+					QString("Text size")),
+				.steps = 19,
+				.current = settings->musicLyricsFontScale(),
+				.indexToValue = [](int index) { return 70 + index * 5; },
+				.onFinalChanged = [](int value) {
+					WhiteSettings::getInstance().setMusicLyricsFontScale(value);
+				},
+				.formatLabel = [](int value) {
+					return QString::number(value) + u'%';
+				},
+				.keywords = { u"font"_q, u"size"_q, QString::fromUtf8("размер") },
+			});
+			builder.addSectionButton({
+				.title = trWhitegram(
+					QString::fromUtf8("Подробнее о тексте песни"),
+					QString("More about lyrics")),
+				.targetSection = WhitegramMusicLyrics::Id(),
+				.icon = { &st::menuIconManage },
+				.keywords = { QString::fromUtf8("текст"), QString::fromUtf8("припев"), QString::fromUtf8("погода"), QString::fromUtf8("обложка") },
+			});
+		}, MusicIslandFlagValue(
+			&WhiteSettings::musicLyricsEnabled,
+			&WhiteSettings::musicLyricsEnabledChanges));
+		builder.addSkip();
+		builder.addDivider();
 		builder.addSkip();
 		builder.addSubsectionTitle(trWhitegram(
-			QString::fromUtf8("Расположение"),
-			QString("Placement")));
-
+			QString::fromUtf8("Островок"),
+			QString("Island")));
 		white.addChooseButton({
 			.id = u"whitegram/musicIslandPosition"_q,
 			.title = trWhitegram(
@@ -4013,39 +4483,6 @@ const auto kWhitegramMusicIslandMeta = BuildHelper({
 				QString::fromUtf8("свободное"),
 			},
 		});
-
-		white.addSettingToggle({
-			.id = u"whitegram/musicIslandLocked"_q,
-			.title = trWhitegram(
-				QString::fromUtf8("Запретить перетаскивание"),
-				QString("Disable dragging")),
-			.getter = &WhiteSettings::musicIslandLocked,
-			.setter = &WhiteSettings::setMusicIslandLocked,
-			.icon = { &st::menuIconLock },
-			.keywords = {
-				u"lock"_q,
-				u"pin"_q,
-				u"fixed"_q,
-				QString::fromUtf8("закрепить"),
-				QString::fromUtf8("зафиксировать"),
-				QString::fromUtf8("позиция"),
-			},
-		});
-
-		builder.addSkip();
-		builder.addDividerText(trWhitegram(
-			QString::fromUtf8(
-				"Перетащите островок мышью в любое место окна — "
-				"он там и останется."),
-			QString(
-				"Drag the island anywhere in the window — it stays where "
-				"you drop it.")));
-		builder.addSkip();
-
-		builder.addSubsectionTitle(trWhitegram(
-			QString::fromUtf8("Поведение"),
-			QString("Behaviour")));
-
 		white.addChooseButton({
 			.id = u"whitegram/musicIslandExpandMode"_q,
 			.title = trWhitegram(
@@ -4069,466 +4506,27 @@ const auto kWhitegramMusicIslandMeta = BuildHelper({
 				QString::fromUtf8("раскрытие"),
 			},
 		});
-		white.addSettingToggle({
-			.id = u"whitegram/musicIslandClickOpensTrack"_q,
+		builder.addSectionButton({
 			.title = trWhitegram(
-				QString::fromUtf8("Клик по названию открывает трек"),
-				QString("Clicking the title opens the track")),
-			.getter = &WhiteSettings::musicIslandClickOpensTrack,
-			.setter = &WhiteSettings::setMusicIslandClickOpensTrack,
-			.icon = { &st::menuIconShowInChat },
-			.keywords = {
-				u"click"_q,
-				u"track"_q,
-				QString::fromUtf8("клик"),
-				QString::fromUtf8("трек"),
-			},
+				QString::fromUtf8("Вид и поведение островка"),
+				QString("Island look and behaviour")),
+			.targetSection = WhitegramMusicIslandLook::Id(),
+			.icon = { &st::menuIconPalette },
+			.keywords = { QString::fromUtf8("фон"), QString::fromUtf8("размер"), QString::fromUtf8("эквалайзер"), QString::fromUtf8("стекло") },
 		});
-		white.addSettingToggle({
-			.id = u"whitegram/musicIslandHideTopBar"_q,
-			.title = trWhitegram(
-				QString::fromUtf8("Скрывать обычный плеер"),
-				QString("Hide the regular player bar")),
-			.getter = &WhiteSettings::musicIslandHideTopBar,
-			.setter = &WhiteSettings::setMusicIslandHideTopBar,
-			.icon = { &st::menuIconCaptionHide },
-			.keywords = {
-				u"topbar"_q,
-				u"player"_q,
-				QString::fromUtf8("полоса"),
-				QString::fromUtf8("плеер"),
-			},
-		});
-
 		builder.addSkip();
 		builder.addDivider();
 		builder.addSkip();
-
-		builder.addSubsectionTitle(trWhitegram(
-			QString::fromUtf8("Оформление"),
-			QString("Look")));
-
-		white.addSettingToggle({
-			.id = u"whitegram/musicIslandCoverColors"_q,
-			.title = trWhitegram(
-				QString::fromUtf8("Цвета из обложки"),
-				QString("Colours from the cover art")),
-			.getter = &WhiteSettings::musicIslandCoverColors,
-			.setter = &WhiteSettings::setMusicIslandCoverColors,
-			.icon = { &st::menuIconChangeColors },
-			.keywords = {
-				u"cover"_q,
-				u"color"_q,
-				QString::fromUtf8("обложка"),
-				QString::fromUtf8("цвет"),
-			},
-		});
-		white.addSettingToggle({
-			.id = u"whitegram/musicIslandBlurCover"_q,
-			.title = trWhitegram(
-				QString::fromUtf8("Размытая обложка на фоне"),
-				QString("Blurred cover behind the player")),
-			.getter = &WhiteSettings::musicIslandBlurCover,
-			.setter = &WhiteSettings::setMusicIslandBlurCover,
-			.icon = { &st::menuIconPhoto },
-			.keywords = {
-				u"blur"_q,
-				u"background"_q,
-				QString::fromUtf8("размытие"),
-				QString::fromUtf8("фон"),
-			},
-			.shown = MusicIslandFlagValue(
-				&WhiteSettings::musicIslandCoverColors,
-				&WhiteSettings::musicIslandCoverColorsChanges),
-		});
-		white.addSettingToggle({
-			.id = u"whitegram/musicIslandEqualizer"_q,
-			.title = trWhitegram(
-				QString::fromUtf8("Эквалайзер в свёрнутом виде"),
-				QString("Equalizer when collapsed")),
-			.getter = &WhiteSettings::musicIslandEqualizer,
-			.setter = &WhiteSettings::setMusicIslandEqualizer,
-			.icon = { &st::menuIconStats },
-			.keywords = {
-				u"equalizer"_q,
-				u"visualizer"_q,
-				QString::fromUtf8("эквалайзер"),
-				QString::fromUtf8("визуализатор"),
-			},
-		});
-
-		builder.addButton({
-			.id = u"whitegram/musicIslandCustomBackgroundChoose"_q,
-			.altIds = { u"whitegram/musicIslandCustomBackgroundEnabled"_q },
-			.title = MusicIslandHasBackgroundValue(
-			) | rpl::map([](bool has) {
-				const auto id = Lang::GetInstance().id();
-				const auto ru = id.startsWith(u"ru"_q)
-					|| Lang::GetInstance().baseId().startsWith(u"ru"_q);
-				return has
-					? (ru ? QString::fromUtf8("Свой фон") : QString("Custom background"))
-					: (ru ? QString::fromUtf8("Выбрать свой фон…") : QString("Choose a background…"));
-			}),
-			.icon = { &st::menuIconPhotoSet },
-			.label = rpl::combine(
-				MusicIslandHasBackgroundValue(),
-				WhiteSettings::getInstance().musicIslandCustomBackgroundPathValue()
-			) | rpl::map([](bool has, const QString &path) {
-				return has ? MusicIslandBackgroundCurrentText(path) : QString();
-			}),
-			.onClick = [=] {
-				const auto filters = u"Image files (*.png *.jpg *.jpeg *.webp *.bmp *.gif);;"_q
-					+ FileDialog::AllFilesFilter();
-				FileDialog::GetOpenPath(
-					Core::App().getFileDialogParent(),
-					u"Open image file"_q,
-					filters,
-					[=](const FileDialog::OpenResult &result) {
-						if (result.paths.isEmpty()) {
-							return;
-						}
-						auto &backgroundSettings = WhiteSettings::getInstance();
-						backgroundSettings.setMusicIslandCustomBackgroundPath(
-							result.paths.front());
-						backgroundSettings.setMusicIslandCustomBackgroundEnabled(true);
-					});
-			},
-			.keywords = {
-				u"background"_q,
-				u"image"_q,
-				u"photo"_q,
-				QString::fromUtf8("фон"),
-				QString::fromUtf8("картинка"),
-				QString::fromUtf8("фото"),
-			},
-		});
-
-		builder.scope([&] {
-			white.addChooseButton({
-				.id = u"whitegram/musicIslandCustomBackgroundMode"_q,
-				.title = trWhitegram(
-					QString::fromUtf8("Размещение фона"),
-					QString("Background fit")),
-				.boxTitle = trWhitegram(
-					QString::fromUtf8("Размещение фона"),
-					QString("Background fit")),
-				.initialSelection = settings->musicIslandCustomBackgroundMode(),
-				.options = MusicIslandBackgroundModeOptions(),
-				.setter = [](int index) {
-					WhiteSettings::getInstance().setMusicIslandCustomBackgroundMode(index);
-				},
-				.icon = { &st::menuIconPhoto },
-				.keywords = {
-					u"fit"_q,
-					u"fill"_q,
-					u"stretch"_q,
-					QString::fromUtf8("заполнение"),
-					QString::fromUtf8("вписать"),
-					QString::fromUtf8("растянуть"),
-				},
-			});
-			white.addSettingToggle({
-				.id = u"whitegram/musicIslandCustomBackgroundBlur"_q,
-				.title = trWhitegram(
-					QString::fromUtf8("Размыть фон"),
-					QString("Blur the background")),
-				.getter = &WhiteSettings::musicIslandCustomBackgroundBlur,
-				.setter = &WhiteSettings::setMusicIslandCustomBackgroundBlur,
-				.icon = { &st::menuIconPhoto },
-				.keywords = {
-					u"blur"_q,
-					QString::fromUtf8("размытие"),
-					QString::fromUtf8("блюр"),
-				},
-			});
-			white.addSlider({
-				.id = u"whitegram/musicIslandCustomBackgroundOpacity"_q,
-				.title = trWhitegram(
-					QString::fromUtf8("Непрозрачность"),
-					QString("Opacity")),
-				.steps = 101,
-				.current = settings->musicIslandCustomBackgroundOpacity(),
-				.indexToValue = [](int index) { return index; },
-				.onFinalChanged = [](int value) {
-					WhiteSettings::getInstance().setMusicIslandCustomBackgroundOpacity(value);
-				},
-				.formatLabel = [](int value) {
-					return QString::number(value) + u'%';
-				},
-				.keywords = { u"opacity"_q, QString::fromUtf8("прозрачность") },
-			});
-			white.addSlider({
-				.id = u"whitegram/musicIslandCustomBackgroundDim"_q,
-				.title = trWhitegram(
-					QString::fromUtf8("Затемнение"),
-					QString("Dimming")),
-				.steps = 101,
-				.current = settings->musicIslandCustomBackgroundDim(),
-				.indexToValue = [](int index) { return index; },
-				.onFinalChanged = [](int value) {
-					WhiteSettings::getInstance().setMusicIslandCustomBackgroundDim(value);
-				},
-				.formatLabel = [](int value) {
-					return QString::number(value) + u'%';
-				},
-				.keywords = { u"dim"_q, QString::fromUtf8("затемнение") },
-			});
-			builder.addButton({
-				.id = u"whitegram/musicIslandCustomBackgroundReset"_q,
-				.title = trWhitegram(
-					QString::fromUtf8("Убрать свой фон"),
-					QString("Remove custom background")),
-				.st = &st::settingsAttentionButtonWithIcon,
-				.icon = { &st::menuIconDeleteAttention },
-				.onClick = [=] {
-					auto &backgroundSettings = WhiteSettings::getInstance();
-					backgroundSettings.setMusicIslandCustomBackgroundEnabled(false);
-					backgroundSettings.setMusicIslandCustomBackgroundPath(QString());
-				},
-			});
-		}, MusicIslandHasBackgroundValue());
-
-		builder.addSkip();
-		builder.addDivider();
-		builder.addSkip();
-
-		builder.addSubsectionTitle(trWhitegram(
-			QString::fromUtf8("Текст песни"),
-			QString("Lyrics")));
-
-		white.addSettingToggle({
-			.id = u"whitegram/musicLyricsEnabled"_q,
-			.title = trWhitegram(
-				QString::fromUtf8("Показывать текст песни"),
-				QString("Show lyrics")),
-			.getter = &WhiteSettings::musicLyricsEnabled,
-			.setter = &WhiteSettings::setMusicLyricsEnabled,
-			.icon = { &st::menuIconTranslate },
-			.keywords = {
-				u"lyrics"_q,
-				u"text"_q,
-				u"karaoke"_q,
-				QString::fromUtf8("текст"),
-				QString::fromUtf8("лирика"),
-				QString::fromUtf8("караоке"),
-			},
-		});
-
-		builder.scope([&] {
-			white.addSettingToggle({
-				.id = u"whitegram/musicLyricsShowInIsland"_q,
-				.title = trWhitegram(
-					QString::fromUtf8("Панель текста в островке"),
-					QString("Lyrics panel in the island")),
-				.getter = &WhiteSettings::musicLyricsShowInIsland,
-				.setter = &WhiteSettings::setMusicLyricsShowInIsland,
-				.icon = { &st::menuIconExpand },
-				.keywords = {
-					u"panel"_q,
-					QString::fromUtf8("панель"),
-				},
-			});
-			white.addSettingToggle({
-				.id = u"whitegram/musicLyricsFloatingLine"_q,
-				.title = trWhitegram(
-					QString::fromUtf8("Строка текста в свёрнутом виде"),
-					QString("Lyrics line when collapsed")),
-				.getter = &WhiteSettings::musicLyricsFloatingLine,
-				.setter = &WhiteSettings::setMusicLyricsFloatingLine,
-				.icon = { &st::menuIconShowInChat },
-				.keywords = {
-					u"line"_q,
-					QString::fromUtf8("строка"),
-				},
-			});
-			white.addSettingToggle({
-				.id = u"whitegram/musicLyricsKaraokeButton"_q,
-				.title = trWhitegram(
-					QString::fromUtf8("Кнопка окна караоке"),
-					QString("Karaoke window button")),
-				.getter = &WhiteSettings::musicLyricsKaraokeButton,
-				.setter = &WhiteSettings::setMusicLyricsKaraokeButton,
-				.icon = { &st::menuIconUnmute },
-				.keywords = {
-					u"window"_q,
-					u"karaoke"_q,
-					QString::fromUtf8("окно"),
-					QString::fromUtf8("караоке"),
-				},
-			});
-			white.addSettingToggle({
-				.id = u"whitegram/musicLyricsTranslate"_q,
-				.title = trWhitegram(
-					QString::fromUtf8("Перевод текста"),
-					QString("Lyrics translation")),
-				.getter = &WhiteSettings::musicLyricsTranslate,
-				.setter = &WhiteSettings::setMusicLyricsTranslate,
-				.icon = { &st::menuIconTranslate },
-				.keywords = {
-					u"translate"_q,
-					u"translation"_q,
-					QString::fromUtf8("перевод"),
-				},
-			});
-			white.addSettingToggle({
-				.id = u"whitegram/musicLyricsKeyword"_q,
-				.title = trWhitegram(
-					QString::fromUtf8("Выделять ключевое слово"),
-					QString("Highlight the key word")),
-				.getter = &WhiteSettings::musicLyricsKeyword,
-				.setter = &WhiteSettings::setMusicLyricsKeyword,
-				.icon = { &st::menuIconPalette },
-				.keywords = {
-					u"keyword"_q,
-					u"glitch"_q,
-					QString::fromUtf8("ключевое"),
-					QString::fromUtf8("слово"),
-				},
-			});
-			white.addSettingToggle({
-				.id = u"whitegram/musicLyricsBassPulse"_q,
-				.title = trWhitegram(
-					QString::fromUtf8("Пульсация фона под бас"),
-					QString("Background pulses with the bass")),
-				.getter = &WhiteSettings::musicLyricsBassPulse,
-				.setter = &WhiteSettings::setMusicLyricsBassPulse,
-				.icon = { &st::menuIconStats },
-				.keywords = {
-					u"bass"_q,
-					u"pulse"_q,
-					QString::fromUtf8("бас"),
-					QString::fromUtf8("пульс"),
-				},
-			});
-			white.addSettingToggle({
-				.id = u"whitegram/musicLyricsChorus"_q,
-				.title = trWhitegram(
-					QString::fromUtf8("Находить припев"),
-					QString("Detect the chorus")),
-				.getter = &WhiteSettings::musicLyricsChorus,
-				.setter = &WhiteSettings::setMusicLyricsChorus,
-				.icon = { &st::menuIconUnmute },
-				.keywords = {
-					u"chorus"_q,
-					u"hook"_q,
-					QString::fromUtf8("припев"),
-				},
-			});
-			white.addSlider({
-				.id = u"whitegram/musicLyricsFontScale"_q,
-				.title = trWhitegram(
-					QString::fromUtf8("Размер текста"),
-					QString("Text size")),
-				.steps = 19,
-				.current = settings->musicLyricsFontScale(),
-				.indexToValue = [](int index) { return 70 + index * 5; },
-				.onFinalChanged = [](int value) {
-					WhiteSettings::getInstance().setMusicLyricsFontScale(value);
-				},
-				.formatLabel = [](int value) {
-					return QString::number(value) + u'%';
-				},
-				.keywords = { u"font"_q, u"size"_q, QString::fromUtf8("размер") },
-			});
-			const auto weatherController = builder.controller();
-			builder.addButton({
-				.id = u"whitegram/musicWeatherCity"_q,
-				.title = trWhitegram(
-					QString::fromUtf8("Город для погоды"),
-					QString("Weather city")),
-				.icon = { &st::menuIconPhoto },
-				.label = WhiteSettings::getInstance().musicWeatherCityValue(
-				) | rpl::map([](const QString &city) {
-					return city.isEmpty() ? QString::fromUtf8("По IP-адресу") : city;
-				}),
-				.onClick = [=] {
-					if (weatherController) {
-						weatherController->show(Box(ShowWeatherCityBox));
-					}
-				},
-				.keywords = {
-					u"weather"_q,
-					u"city"_q,
-					QString::fromUtf8("погода"),
-					QString::fromUtf8("город"),
-				},
-			});
-			builder.addButton({
-				.id = u"whitegram/musicKaraokeCover"_q,
-				.title = trWhitegram(
-					QString::fromUtf8("Картинка «Сейчас играет»"),
-					QString("\"Now playing\" image")),
-				.icon = { &st::menuIconPhotoSet },
-				.label = WhiteSettings::getInstance().musicKaraokeCoverPathValue(
-				) | rpl::map([](const QString &path) {
-					return path.isEmpty()
-						? QString::fromUtf8("Обложка трека")
-						: MusicIslandBackgroundCurrentText(path);
-				}),
-				.onClick = [=] {
-					const auto filters = u"Image files (*.png *.jpg *.jpeg *.webp *.bmp *.gif);;"_q
-						+ FileDialog::AllFilesFilter();
-					FileDialog::GetOpenPath(
-						Core::App().getFileDialogParent(),
-						u"Open image file"_q,
-						filters,
-						[=](const FileDialog::OpenResult &result) {
-							if (!result.paths.isEmpty()) {
-								WhiteSettings::getInstance().setMusicKaraokeCoverPath(
-									result.paths.front());
-							}
-						});
-				},
-				.keywords = {
-					u"cover"_q,
-					u"image"_q,
-					QString::fromUtf8("картинка"),
-					QString::fromUtf8("обложка"),
-					QString::fromUtf8("караоке"),
-				},
-			});
-			builder.addButton({
-				.id = u"whitegram/musicKaraokeCoverReset"_q,
-				.title = trWhitegram(
-					QString::fromUtf8("Вернуть обложку трека"),
-					QString("Use the track cover")),
-				.st = &st::settingsAttentionButtonWithIcon,
-				.icon = { &st::menuIconDeleteAttention },
-				.onClick = [=] {
-					WhiteSettings::getInstance().setMusicKaraokeCoverPath(QString());
-				},
-				.shown = WhiteSettings::getInstance().musicKaraokeCoverPathValue(
-				) | rpl::map([](const QString &path) { return !path.isEmpty(); }),
-			});
-			builder.addSkip();
-			builder.addDividerText(trWhitegram(
-				QString::fromUtf8(
-					"Картинка для карточки «Сейчас играет» на экране караоке. "
-					"Лучшее разрешение — 1440×640 (соотношение 9:4), "
-					"минимум 720×320. Поверх картинки рисуется эквалайзер "
-					"трека."),
-				QString(
-					"Image for the \"Now playing\" card on the karaoke screen. "
-					"Best resolution is 1440×640 (9:4), at least 720×320. "
-					"The track equalizer is drawn on top of it.")));
-		}, MusicIslandFlagValue(
-			&WhiteSettings::musicLyricsEnabled,
-			&WhiteSettings::musicLyricsEnabledChanges));
-
-		builder.addSkip();
-		builder.addDividerText(trWhitegram(
-			QString::fromUtf8(
-				"Текст берётся с LRCLIB и NetEase. Припев и пульсация "
-				"считаются по самому треку прямо на компьютере. Клик по "
-				"панели текста открывает караоке на весь экран."),
-			QString(
-				"Lyrics come from LRCLIB and NetEase. The chorus and the "
-				"pulse are computed from the track itself, on your "
-				"computer. Click the lyrics panel for full-screen karaoke.")));
-
-		AddKaraokeStyleSettings(builder, white);
 	}, WhiteSettings::getInstance().musicIslandEnabledValue());
 
+	builder.addSectionButton({
+		.title = trWhitegram(
+			QString::fromUtf8("Поиск музыки в интернете"),
+			QString("Music search on the web")),
+		.targetSection = WhitegramMusicSearch::Id(),
+		.icon = { &st::menuIconSearch },
+		.keywords = { QString::fromUtf8("yt-dlp"), QString::fromUtf8("youtube"), QString::fromUtf8("soundcloud"), QString::fromUtf8("прокси") },
+	});
 	builder.addSkip();
 });
 
@@ -6034,6 +6032,57 @@ rpl::producer<QString> WhitegramMusicIsland::title() {
 void WhitegramMusicIsland::setupContent() {
 	const auto content = Ui::CreateChild<Ui::VerticalLayout>(this);
 	build(content, kWhitegramMusicIslandMeta.build);
+	Ui::ResizeFitChild(this, content);
+}
+
+WhitegramMusicIslandLook::WhitegramMusicIslandLook(
+	QWidget *parent,
+	not_null<Window::SessionController*> controller)
+: Section(parent, controller) {
+	setupContent();
+}
+rpl::producer<QString> WhitegramMusicIslandLook::title() {
+	return trWhitegram(
+		QString::fromUtf8("Вид и поведение островка"),
+		QString("Island look and behaviour"));
+}
+void WhitegramMusicIslandLook::setupContent() {
+	const auto content = Ui::CreateChild<Ui::VerticalLayout>(this);
+	build(content, kWhitegramMusicIslandLookMeta.build);
+	Ui::ResizeFitChild(this, content);
+}
+
+WhitegramMusicLyrics::WhitegramMusicLyrics(
+	QWidget *parent,
+	not_null<Window::SessionController*> controller)
+: Section(parent, controller) {
+	setupContent();
+}
+rpl::producer<QString> WhitegramMusicLyrics::title() {
+	return trWhitegram(
+		QString::fromUtf8("Подробнее о тексте песни"),
+		QString("More about lyrics"));
+}
+void WhitegramMusicLyrics::setupContent() {
+	const auto content = Ui::CreateChild<Ui::VerticalLayout>(this);
+	build(content, kWhitegramMusicLyricsMeta.build);
+	Ui::ResizeFitChild(this, content);
+}
+
+WhitegramMusicSearch::WhitegramMusicSearch(
+	QWidget *parent,
+	not_null<Window::SessionController*> controller)
+: Section(parent, controller) {
+	setupContent();
+}
+rpl::producer<QString> WhitegramMusicSearch::title() {
+	return trWhitegram(
+		QString::fromUtf8("Поиск музыки в интернете"),
+		QString("Music search on the web"));
+}
+void WhitegramMusicSearch::setupContent() {
+	const auto content = Ui::CreateChild<Ui::VerticalLayout>(this);
+	build(content, kWhitegramMusicSearchMeta.build);
 	Ui::ResizeFitChild(this, content);
 }
 

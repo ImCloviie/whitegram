@@ -6,6 +6,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include "white/features/music/karaoke_preset.h"
 #include "white/features/music/music_service.h"
 #include "base/timer.h"
 #include "base/unique_qptr.h"
@@ -59,6 +60,7 @@ private:
 		Search,
 		Library,
 		Playlists,
+		Presets,
 		Playlist,
 	};
 
@@ -80,6 +82,10 @@ private:
 		Delete,
 		Retry,
 		InstallYtDlp,
+		Preset,
+		EditKaraoke,
+		SavePreset,
+		ImportPreset,
 		NowPrevious,
 		NowPlay,
 		NowNext,
@@ -105,6 +111,9 @@ private:
 	void activate(const Hit &hit);
 	void playFrom(int index, bool shuffle);
 	void showTrackMenu(int index);
+	void refreshPresets();
+	void applyPreset(const Whitegram::Music::KaraokePreset &preset);
+	void showPresetMenu(int index);
 	void askTitle(
 		const QString &title,
 		const QString &initial,
@@ -145,6 +154,7 @@ private:
 	double paintLibrary(QPainter &p, double top);
 	double paintPlaylists(QPainter &p, double top, int limit);
 	double paintPlaylist(QPainter &p, double top);
+	double paintPresets(QPainter &p, double top);
 	double paintRows(
 		QPainter &p,
 		const std::vector<Track> &tracks,
@@ -200,6 +210,8 @@ private:
 	QString _searchError;
 
 	std::vector<Track> _saved;
+	// The built-in presets first, they have no file.
+	std::vector<Whitegram::Music::KaraokePresetFile> _presets;
 	double _scroll = 0.;
 	double _scrollMax = 0.;
 	QRectF _clip;

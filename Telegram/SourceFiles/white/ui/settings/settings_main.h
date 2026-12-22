@@ -108,6 +108,39 @@ private:
   void setupContent();
 };
 
+class WhitegramMusicIslandLook : public Section<WhitegramMusicIslandLook> {
+public:
+  WhitegramMusicIslandLook(QWidget *parent,
+      not_null<Window::SessionController *> controller);
+
+  [[nodiscard]] rpl::producer<QString> title() override;
+
+private:
+  void setupContent();
+};
+
+class WhitegramMusicLyrics : public Section<WhitegramMusicLyrics> {
+public:
+  WhitegramMusicLyrics(QWidget *parent,
+      not_null<Window::SessionController *> controller);
+
+  [[nodiscard]] rpl::producer<QString> title() override;
+
+private:
+  void setupContent();
+};
+
+class WhitegramMusicSearch : public Section<WhitegramMusicSearch> {
+public:
+  WhitegramMusicSearch(QWidget *parent,
+      not_null<Window::SessionController *> controller);
+
+  [[nodiscard]] rpl::producer<QString> title() override;
+
+private:
+  void setupContent();
+};
+
 class WhitegramProfileBackground : public Section<WhitegramProfileBackground> {
 public:
   WhitegramProfileBackground(

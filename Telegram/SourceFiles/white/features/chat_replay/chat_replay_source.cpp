@@ -2,6 +2,7 @@
 // Copyright @Radolyn, 2026
 #include "white/features/chat_replay/chat_replay_source.h"
 
+#include "base/timer_rpl.h"
 #include "data/data_document.h"
 #include "data/data_document_media.h"
 #include "data/data_forum_topic.h"
@@ -28,6 +29,7 @@ namespace {
 constexpr auto kSecond = crl::time(1000);
 constexpr auto kRevisions = 50;
 constexpr auto kDeletedLimit = 500;
+constexpr auto kSliceWait = crl::time(3000);
 
 struct Entry {
 	int64 id = 0;
@@ -165,8 +167,20 @@ struct Entry {
 			std::max(first->id.bare - 1, int64(0)),
 			bottom ? 0 : (items.back()->id.bare + 1),
 			kDeletedLimit);
+		auto earliest = first->date();
+		auto latest = first->date();
+		for (const auto &item : items) {
+			earliest = std::min(earliest, item->date());
+			latest = std::max(latest, item->date());
+		}
 		const auto session = &history->session();
 		for (const auto &row : rows) {
+			// Rows of other times may share the id span.
+			const auto outside = (row.date < earliest)
+				|| (!bottom && row.date > latest);
+			if (outside) {
+				continue;
+			}
 			const auto id = int64(row.messageId);
 			const auto i = ranges::find(entries, id, &Entry::id);
 			if (i == end(entries)) {
@@ -177,7 +191,11 @@ struct Entry {
 			}
 		}
 	}
-	ranges::sort(entries, ranges::less(), &Entry::id);
+	// A selection may hold migrated group messages: ids do not order it.
+	const auto time = [](const Entry &entry) {
+		return std::pair(entry.message.sent, entry.id);
+	};
+	ranges::sort(entries, ranges::less(), time);
 	if (int(entries.size()) > limit) {
 		entries.resize(limit);
 	}
@@ -200,11 +218,14 @@ struct Entry {
 
 Source CollectFrom(not_null<HistoryItem*> from, int limit) {
 	const auto history = from->history();
-	const auto all = Loaded(history);
-	const auto i = ranges::find(all, from);
-	auto items = std::vector<not_null<HistoryItem*>>(
-		(i == end(all)) ? begin(all) : i,
-		end(all));
+	auto items = Loaded(history);
+	// `from` may lie outside the loaded blocks, e.g. in the pinned list.
+	items.erase(
+		ranges::remove_if(items, [&](not_null<HistoryItem*> item) {
+			return item->id <= from->id;
+		}),
+		end(items));
+	items.insert(begin(items), from);
 	const auto bottom = history->loadedAtBottom();
 	const auto reached = (int(items.size()) <= limit);
 	auto result = Finish(items, true, bottom && reached, limit);
@@ -227,6 +248,12 @@ Source CollectLast(not_null<History*> history, int limit) {
 Source CollectItems(std::vector<not_null<HistoryItem*>> items) {
 	const auto limit = int(items.size());
 	return Finish(std::move(items), false, false, limit);
+}
+
+// The limit was applied while loading, deleted rows join on top of it.
+Source CollectRange(std::vector<not_null<HistoryItem*>> items) {
+	const auto limit = std::numeric_limits<int>::max();
+	return Finish(std::move(items), true, false, limit);
 }
 
 void CollectTopic(
@@ -253,11 +280,23 @@ void CollectTopic(
 		result.cut = !bottom && (count < limit);
 		done(std::move(result));
 	};
-	topic->replies()->source(
+	// The first slice holds only what is cached, so wait for the rest.
+	const auto last = std::make_shared<Data::MessagesSlice>();
+	auto full = topic->replies()->source(
 		around,
 		from ? 0 : (limit - 1),
 		from ? (limit - 1) : 0
-	) | rpl::take(1) | rpl::on_next(apply, lifetime);
+	) | rpl::filter([=](const Data::MessagesSlice &slice) {
+		*last = slice;
+		const auto skipped = from
+			? slice.skippedAfter
+			: slice.skippedBefore;
+		return (int(slice.ids.size()) >= limit) || (skipped == 0);
+	}) | rpl::to_empty;
+	rpl::merge(
+		std::move(full),
+		base::timer_once(kSliceWait)
+	) | rpl::take(1) | rpl::on_next([=] { apply(*last); }, lifetime);
 }
 
 } // namespace WhiteFeatures::ChatReplay

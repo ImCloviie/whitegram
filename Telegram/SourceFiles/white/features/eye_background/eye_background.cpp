@@ -5,6 +5,7 @@
 #include "white/features/eye_background/eye_violet.h"
 #include "white/white_settings.h"
 #include "base/flat_map.h"
+#include "base/flat_set.h"
 #include "base/timer.h"
 #include "media/audio/media_audio.h"
 #include "media/player/media_player_instance.h"
@@ -297,6 +298,11 @@ struct Input {
 	return result;
 }
 
+[[nodiscard]] auto &KeptOut() {
+	static auto result = base::flat_set<not_null<QWidget*>>();
+	return result;
+}
+
 class Eye final : public QObject {
 public:
 	explicit Eye(not_null<QWidget*> widget);
@@ -397,10 +403,10 @@ bool Eye::copy(
 		not_null<QWidget*> widget,
 		QRect to,
 		bool live) {
-	if (_frame.isNull() || !_widget) {
+	const auto raw = widget.get();
+	if (_frame.isNull() || !_widget || KeptOut().contains(widget)) {
 		return false;
 	}
-	const auto raw = widget.get();
 	const auto ratio = int(_frame.devicePixelRatio());
 	const auto from = to.translated(raw->mapTo(_widget.data(), QPoint()));
 	p.drawImage(
@@ -622,10 +628,21 @@ void Eye::tear(float power, crl::time now) {
 	}
 }
 
+// Its closing fade repaints the window, and that wakes the eye again.
+[[nodiscard]] bool Hidden(not_null<QWidget*> window) {
+	return ranges::any_of(KeptOut(), [&](not_null<QWidget*> widget) {
+		return widget->isVisible()
+			&& (widget->window() == window)
+			&& (widget->width() == window->width())
+			&& widget->testAttribute(Qt::WA_OpaquePaintEvent);
+	});
+}
+
 bool Eye::animating() const {
 	if (!_widget
 		|| !_widget->isVisible()
 		|| _frame.isNull()
+		|| Hidden(_widget->window())
 		|| PowerSaving::On(PowerSaving::kChatBackground)) {
 		return false;
 	}
@@ -910,6 +927,14 @@ bool PaintBehind(
 	auto &eyes = Eyes();
 	const auto i = Enabled() ? eyes.find(widget->window()) : end(eyes);
 	return (i != end(eyes)) && i->second->copy(p, widget, area, live);
+}
+
+void KeepOut(not_null<QWidget*> widget) {
+	if (KeptOut().emplace(widget).second) {
+		QObject::connect(widget, &QObject::destroyed, [raw = widget.get()] {
+			KeptOut().remove(raw);
+		});
+	}
 }
 
 QString KeyName(int key) {

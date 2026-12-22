@@ -82,7 +82,15 @@ private:
 		QPixmap art;
 		QPixmap blurred;
 		QColor accent;
+		QColor tone;
 		bool hasArt = false;
+	};
+
+	// The second line of the collapsed island: the sung line or the performer.
+	struct Caption {
+		QString raw;
+		Ui::Text::String text;
+		bool lyric = false;
 	};
 
 	struct Layout {
@@ -137,6 +145,9 @@ private:
 	[[nodiscard]] float64 seekProgressFor(QPoint point) const;
 	[[nodiscard]] bool fitsInParent() const;
 	[[nodiscard]] bool artMode() const;
+	[[nodiscard]] float64 artProgress() const;
+	[[nodiscard]] float64 coverProgress() const;
+	[[nodiscard]] QColor tone() const;
 	[[nodiscard]] QColor titleFg() const;
 	[[nodiscard]] QColor subFg() const;
 	[[nodiscard]] QColor iconFg() const;
@@ -144,6 +155,9 @@ private:
 	void loadCover();
 	void buildCover(QImage source);
 	void applyCover(CoverData cover, int generation);
+	void startCoverFade();
+	void changeTone();
+	void refreshCaption(bool across = false);
 	void loadCustomBackground();
 
 	void activate(Part part, QPoint onPoint);
@@ -168,6 +182,7 @@ private:
 
 	void paintShadow(QPainter &p, const Layout &layout) const;
 	void paintBackground(QPainter &p, const Layout &layout);
+	void paintWash(QPainter &p, const QRectF &rect, const CoverData &cover) const;
 	void paintCoverArt(QPainter &p, const Layout &layout) const;
 	void paintTexts(QPainter &p, const Layout &layout, float64 expand) const;
 	void paintControls(QPainter &p, const Layout &layout, float64 opacity) const;
@@ -198,6 +213,21 @@ private:
 
 	std::shared_ptr<Data::DocumentMedia> _mediaView;
 	CoverData _cover;
+	// The old looks stay on screen until the new ones have faded in.
+	CoverData _coverBefore;
+	bool _coverPending = false;
+	Ui::Animations::Simple _coverFade;
+	Ui::Text::String _titleBefore;
+	Ui::Text::String _performerBefore;
+	Ui::Animations::Simple _trackFade;
+	Caption _caption;
+	Caption _captionBefore;
+	bool _captionAcross = false;
+	Ui::Animations::Simple _captionFade;
+	QColor _tone;
+	QColor _toneBefore;
+	Ui::Animations::Simple _toneFade;
+	Ui::Animations::Simple _playFade;
 	QPixmap _customBackground;
 	int _coverGeneration = 0;
 	rpl::lifetime _coverLifetime;
@@ -232,11 +262,17 @@ private:
 	bool _lyricsLoading = false;
 	int _lyricsGeneration = 0;
 	int _lyricsActive = -1;
-	int _lyricsDirection = 1; // +1 forward, -1 after a seek backwards
+	int _lyricsDirection = 0; // +1 forward, -1 after a seek backwards, 0 for another text
+	White::Ui::Lyrics::Data _lyricsBefore; // the last track's lines while they fade out
+	int _lyricsBeforeActive = -1;
+	float64 _lyricsBeforeProgress = -1.;
+	int64 _lyricsBeforePosition = 0;
+	Ui::Animations::Simple _lyricsLeave;
 	float64 _lyricsProgress = -1.;
 	int64 _lyricsPositionMs = 0;
-	crl::time _lyricsLineChangedAt = 0;
 	Ui::Animations::Simple _lyricsFade;
+	bool _lyricsBox = false;
+	Ui::Animations::Simple _lyricsBoxFade;
 	QPointer<LyricsWindow> _lyricsWindow;
 	int64 _positionBaseMs = 0;
 	std::shared_ptr<const White::Ui::Analysis::Result> _analysis;
@@ -257,6 +293,8 @@ private:
 	[[nodiscard]] int64 playbackPositionMs() const;
 	[[nodiscard]] float64 lyricsPulse(int64 position) const;
 	[[nodiscard]] bool lyricsPanelVisible(float64 expand) const;
+	[[nodiscard]] float64 lyricsBoxProgress() const;
+	void refreshLyricsBox();
 	[[nodiscard]] bool hasLyrics() const;
 	void openLyricsWindow();
 	void ensureLyricsWindow();

@@ -152,6 +152,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "white/features/forward/white_forward.h"
 #include "white/features/local_pins/local_pins.h"
 #include "white/features/chat_wrapped/chat_wrapped_box.h"
+#include "white/features/mini_games/mini_games_invite.h"
 #include "dialogs/dialogs_main_list.h"
 #include "dialogs/dialogs_pinned_list.h"
 
@@ -1986,6 +1987,7 @@ void Filler::fillContextMenuActions() {
 	addToggleTopicClosed();
 	addToggleFolder();
 	WhiteFeatures::ChatWrapped::AddAction(_peer, _controller, _addAction);
+	WhiteFeatures::MiniGames::AddAction(_peer, _controller, _addAction);
 	if (const auto user = _peer->asUser()) {
 		if (!user->isContact()) {
 			addBlockUser();
@@ -2008,6 +2010,7 @@ void Filler::fillHistoryActions() {
 	WhiteUi::AddJumpToBeginningAction(_peer, _thread, _controller, _addAction);
 	WhiteUi::AddChatReplayAction(_thread, _controller, _addAction);
 	WhiteFeatures::ChatWrapped::AddAction(_peer, _controller, _addAction);
+	WhiteFeatures::MiniGames::AddAction(_peer, _controller, _addAction);
 	WhiteUi::AddOpenChannelAction(_peer, _controller, _addAction);
 	addViewAsTopics();
 	addManageChat();

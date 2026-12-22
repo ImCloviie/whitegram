@@ -78,8 +78,13 @@ environment and is not covered by the lightweight regression tests.
 
 ## Effects
 
-Additional Russian/English triggers cover light, fire, storms, sadness, shadows,
-dancing, flight, space and breaking. Immediate negation suppresses word effects.
+A line has at most one accent. `white/features/music/karaoke_effects.h` holds the
+Russian/English stems of every effect in the order of their priority, picks one
+meaning per line and drops a word after a negation. `karaoke_word_fx.cpp` draws
+it: the colour lives inside the letters and comes with the singing, a small sign
+or a few sparks stay in the free strip above the word. Everything is painted once
+into small pictures, so a frame only moves and fades them. To add an effect, add
+its stems to the first file and its colours and sign to `LookOf` of the second.
 Existing widgets are retained. Audio energy is averaged over two seconds and
 smoothed before controlling a warm background layer. Sad/rain lyrics introduce
 rain; explicit dark/gothic imagery introduces dim pointed arches. This is a

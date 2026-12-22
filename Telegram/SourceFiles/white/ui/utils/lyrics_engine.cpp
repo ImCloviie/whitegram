@@ -11,6 +11,7 @@
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QHash>
 #include <QtCore/QEventLoop>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
@@ -57,6 +58,24 @@ QString CacheKey(const QString &artist, const QString &title, int duration) {
 		+ title.trimmed().toLower()
 		+ u" / "_q
 		+ QString::number(duration);
+}
+
+// Reads a JSON list; one that was cut off halfway gives the objects that arrived whole.
+QJsonArray ParseList(const QByteArray &data) {
+	auto error = QJsonParseError();
+	const auto whole = QJsonDocument::fromJson(data, &error);
+	if (error.error == QJsonParseError::NoError || !data.startsWith('[')) {
+		return whole.array();
+	}
+	const auto cut = data.lastIndexOf("},{");
+	return (cut > 0)
+		? QJsonDocument::fromJson(data.left(cut + 1) + ']').array()
+		: QJsonArray();
+}
+
+// The first try is by artist and title; some catalogues find a Cyrillic song by its title only.
+QStringList SearchQueries(const QString &artist, const QString &title) {
+	return artist.isEmpty() ? QStringList{ title } : QStringList{ artist + u" "_q + title, title };
 }
 
 QByteArray GetBytes(const QUrl &url, int timeoutMs, bool browserAgent) {
@@ -125,8 +144,56 @@ QString StripForMatch(QString value) {
 	return result.trimmed();
 }
 
+// Catalogues mix "Молчат Дома" with "Molchat Doma", so names are compared in one alphabet.
+QString Latinized(const QString &value) {
+	static const auto letters = [] {
+		auto result = QHash<QChar, QString>();
+		const auto from = QString::fromUtf8("абвгдежзийклмнопрстуфхцчшщъыьэюяіїєґ");
+		const auto to = QString(
+			"a b v g d e zh z i i k l m n o p r s t u f kh ts ch sh shch - i - e iu ia i i e g").split(' ');
+		for (auto i = 0; i != from.size(); ++i) {
+			result.insert(from[i], (to[i] == u"-"_q) ? QString() : to[i]);
+		}
+		return result;
+	}();
+	auto result = QString();
+	for (const auto ch : value) {
+		const auto i = letters.find(ch);
+		if (i != letters.end()) {
+			result += *i;
+		} else {
+			result += ch;
+		}
+	}
+	// The same sound is written differently: y and i, yu and iu, h and kh.
+	result.replace(QChar(u'y'), QChar(u'i'));
+	result.replace(u"kh"_q, u"h"_q);
+	return result;
+}
+
+QString WithoutParentheses(const QString &title) {
+	static const auto groups = QRegularExpression(uR"(\s*[\(\[][^\)\]]*[\)\]])"_q);
+	auto result = title;
+	result.replace(groups, QString());
+	return result.trimmed();
+}
+
 QString CleanedTitle(const QString &title) {
 	auto out = title.trimmed();
+	static const auto ext = QRegularExpression(
+		uR"(\.(mp3|m4a|flac|ogg|opus|wav|aac)$)"_q,
+		QRegularExpression::CaseInsensitiveOption);
+	out.replace(ext, QString());
+	// Download sites sign the file name: "(www.site.net)", "[site.ru]", "_site.com".
+	static const auto site = QRegularExpression(
+		uR"(\s*[\(\[][^\(\)\[\]]*[\w-]\.(com|net|org|ru|me|cc|fm|info|online|club|pro|top|biz|su|ua|by|kz)\s*[\)\]]|[\s_-]*\bwww\.\S+)"_q,
+		QRegularExpression::CaseInsensitiveOption);
+	out.replace(site, QString());
+	if (!out.contains(QChar(u' '))) {
+		out.replace(QChar(u'_'), QChar(u' '));
+	}
+	static const auto number = QRegularExpression(uR"(^\d{1,3}[.)]\s+(?=\S))"_q);
+	out.replace(number, QString());
 	static const auto tags = QRegularExpression(
 		uR"(\s*[\(\[]\s*(prod\.?|producer|by|feat\.?|ft\.?|with|w/|remaster(ed)?|explicit|official|lyrics?|audio|video|spee?d ?up|sped ?up|slowed|reverb|nightcore|bass ?boost(ed)?|8d|tik ?tok|unreleased|snippet|leak(ed)?|demo|prerelease)\b[^\(\)\[\]]*[\)\]])"_q,
 		QRegularExpression::CaseInsensitiveOption);
@@ -135,10 +202,6 @@ QString CleanedTitle(const QString &title) {
 		uR"((\s+[-–—]\s*(prod\.?|producer|feat\.?|ft\.?)\b.*$)|(\s+w/\s+.*$))"_q,
 		QRegularExpression::CaseInsensitiveOption);
 	out.replace(tail, QString());
-	static const auto ext = QRegularExpression(
-		uR"(\.(mp3|m4a|flac|ogg|opus|wav|aac)$)"_q,
-		QRegularExpression::CaseInsensitiveOption);
-	out.replace(ext, QString());
 	// Uploaders append "| artist |" and "(@channel)" to titles; no catalogue has them.
 	static const auto uploader = QRegularExpression(
 		uR"((\s*[\(\[]\s*@[^\)\]]*[\)\]])|(\s*\|.*$))"_q);
@@ -175,11 +238,11 @@ QString ProdArtistFromTitle(const QString &title) {
 
 QStringList ArtistTokens(const QString &artist) {
 	static const auto split = QRegularExpression(
-		uR"(\s*(,|、|&|/|;|\bfeat\.?|\bft\.?|\bx\b|\band\b|\bи\b)\s*)"_q,
+		uR"(\s*(,|、|&|/|;|\(|\)|\[|\]|\bfeat\.?|\bft\.?|\bx\b|\band\b|\bи\b)\s*)"_q,
 		QRegularExpression::CaseInsensitiveOption);
 	auto result = QStringList();
 	for (const auto &part : artist.split(split, Qt::SkipEmptyParts)) {
-		const auto stripped = StripForMatch(part);
+		const auto stripped = Latinized(StripForMatch(part));
 		if (!stripped.isEmpty()) {
 			result.push_back(stripped);
 		}
@@ -187,13 +250,27 @@ QStringList ArtistTokens(const QString &artist) {
 	return result;
 }
 
+QString TitleKey(const QString &title) {
+	return Latinized(StripForMatch(CleanedTitle(title)));
+}
+
 bool TitleMatches(const QString &have, const QString &want) {
-	const auto a = StripForMatch(CleanedTitle(have));
-	const auto b = StripForMatch(CleanedTitle(want));
+	const auto a = TitleKey(have);
+	const auto b = TitleKey(want);
 	if (a.isEmpty() || b.isEmpty()) {
 		return false;
 	} else if (a == b) {
 		return true;
+	}
+	// "Судно (Борис Рыжий)" is "Судно", but "Судно (Remix)" is another recording.
+	static const auto version = QRegularExpression(
+		uR"(remix|ремикс|live|acoustic|акустик|instrumental|karaoke|караоке|cover|кавер|version|верси|mix\b|edit\b|translation|перевод|romanized)"_q,
+		QRegularExpression::CaseInsensitiveOption);
+	if (version.match(have).hasMatch() == version.match(want).hasMatch()) {
+		const auto bareA = TitleKey(WithoutParentheses(have));
+		if (!bareA.isEmpty() && bareA == TitleKey(WithoutParentheses(want))) {
+			return true;
+		}
 	}
 	const auto shorter = std::min(a.size(), b.size());
 	const auto longer = std::max(a.size(), b.size());
@@ -233,7 +310,7 @@ int MatchScore(
 		return 0;
 	}
 	auto score = 10;
-	if (StripForMatch(CleanedTitle(title)) == StripForMatch(CleanedTitle(wantTitle))) {
+	if (TitleKey(title) == TitleKey(wantTitle)) {
 		score += 4;
 	}
 	if (!wantArtist.isEmpty()) {
@@ -497,8 +574,8 @@ std::vector<Candidate> LrclibSearch(const QString &query, int timeoutMs) {
 	q.addQueryItem(u"q"_q, query);
 	url.setQuery(q);
 	auto result = std::vector<Candidate>();
-	const auto doc = QJsonDocument::fromJson(GetBytes(url, timeoutMs, false));
-	for (const auto &value : doc.array()) {
+	const auto list = ParseList(Net::FetchSync({ .url = url, .timeoutMs = timeoutMs, .partial = true }));
+	for (const auto &value : list) {
 		const auto o = value.toObject();
 		auto c = Candidate();
 		c.title = o.value(u"trackName"_q).toString();
@@ -589,36 +666,41 @@ Data NeteaseFetch(
 		const QString &title,
 		int duration,
 		int timeoutMs) {
-	auto url = QUrl(u"https://music.163.com/api/search/get"_q);
-	auto q = QUrlQuery();
-	q.addQueryItem(u"s"_q, artist.isEmpty() ? title : (artist + u" "_q + title));
-	q.addQueryItem(u"type"_q, u"1"_q);
-	q.addQueryItem(u"limit"_q, u"10"_q);
-	url.setQuery(q);
-	const auto doc = QJsonDocument::fromJson(GetBytes(url, timeoutMs, true));
-	const auto songs = doc.object()
-		.value(u"result"_q).toObject()
-		.value(u"songs"_q).toArray();
 	auto bestId = qint64(0);
 	auto bestDuration = 0.;
 	auto bestScore = 0;
-	for (const auto &value : songs) {
-		const auto song = value.toObject();
-		auto artists = QStringList();
-		for (const auto &a : song.value(u"artists"_q).toArray()) {
-			artists.push_back(a.toObject().value(u"name"_q).toString());
+	for (const auto &query : SearchQueries(artist, title)) {
+		auto url = QUrl(u"https://music.163.com/api/search/get"_q);
+		auto q = QUrlQuery();
+		q.addQueryItem(u"s"_q, query);
+		q.addQueryItem(u"type"_q, u"1"_q);
+		q.addQueryItem(u"limit"_q, u"10"_q);
+		url.setQuery(q);
+		const auto doc = QJsonDocument::fromJson(GetBytes(url, timeoutMs, true));
+		const auto songs = doc.object()
+			.value(u"result"_q).toObject()
+			.value(u"songs"_q).toArray();
+		for (const auto &value : songs) {
+			const auto song = value.toObject();
+			auto artists = QStringList();
+			for (const auto &a : song.value(u"artists"_q).toArray()) {
+				artists.push_back(a.toObject().value(u"name"_q).toString());
+			}
+			const auto score = MatchScore(
+				song.value(u"name"_q).toString(),
+				artists.join(u", "_q),
+				song.value(u"duration"_q).toDouble() / 1000.,
+				title,
+				artist,
+				duration);
+			if (score > bestScore) {
+				bestScore = score;
+				bestId = qint64(song.value(u"id"_q).toDouble());
+				bestDuration = song.value(u"duration"_q).toDouble();
+			}
 		}
-		const auto score = MatchScore(
-			song.value(u"name"_q).toString(),
-			artists.join(u", "_q),
-			song.value(u"duration"_q).toDouble() / 1000.,
-			title,
-			artist,
-			duration);
-		if (score > bestScore) {
-			bestScore = score;
-			bestId = qint64(song.value(u"id"_q).toDouble());
-			bestDuration = song.value(u"duration"_q).toDouble();
+		if (bestId) {
+			break;
 		}
 	}
 	if (!bestId) {
@@ -757,28 +839,33 @@ Data KugouFetch(
 		int duration,
 		int timeoutMs) {
 	// WHY: krcs answers a keyword search with nothing now; it finds lyrics only by a song hash.
-	auto url = QUrl(u"http://mobilecdn.kugou.com/api/v3/search/song"_q);
-	auto q = QUrlQuery();
-	q.addQueryItem(u"format"_q, u"json"_q);
-	q.addQueryItem(u"keyword"_q, artist.isEmpty() ? title : (artist + u" "_q + title));
-	q.addQueryItem(u"page"_q, u"1"_q);
-	q.addQueryItem(u"pagesize"_q, u"10"_q);
-	q.addQueryItem(u"showtype"_q, u"1"_q);
-	url.setQuery(q);
-	const auto songs = QJsonDocument::fromJson(GetBytes(url, timeoutMs, false))
-		.object().value(u"data"_q).toObject().value(u"info"_q).toArray();
 	auto ranked = std::vector<std::pair<int, QJsonObject>>();
-	for (const auto &value : songs) {
-		const auto song = value.toObject();
-		const auto score = MatchScore(
-			song.value(u"songname"_q).toString(),
-			song.value(u"singername"_q).toString(),
-			song.value(u"duration"_q).toDouble(),
-			title,
-			artist,
-			duration);
-		if (score > 0) {
-			ranked.emplace_back(score, song);
+	for (const auto &query : SearchQueries(artist, title)) {
+		auto url = QUrl(u"http://mobilecdn.kugou.com/api/v3/search/song"_q);
+		auto q = QUrlQuery();
+		q.addQueryItem(u"format"_q, u"json"_q);
+		q.addQueryItem(u"keyword"_q, query);
+		q.addQueryItem(u"page"_q, u"1"_q);
+		q.addQueryItem(u"pagesize"_q, (query == title) ? u"30"_q : u"10"_q);
+		q.addQueryItem(u"showtype"_q, u"1"_q);
+		url.setQuery(q);
+		const auto songs = QJsonDocument::fromJson(GetBytes(url, timeoutMs, false))
+			.object().value(u"data"_q).toObject().value(u"info"_q).toArray();
+		for (const auto &value : songs) {
+			const auto song = value.toObject();
+			const auto score = MatchScore(
+				song.value(u"songname"_q).toString(),
+				song.value(u"singername"_q).toString(),
+				song.value(u"duration"_q).toDouble(),
+				title,
+				artist,
+				duration);
+			if (score > 0) {
+				ranked.emplace_back(score, song);
+			}
+		}
+		if (!ranked.empty()) {
+			break;
 		}
 	}
 	std::stable_sort(ranked.begin(), ranked.end(), [](const auto &a, const auto &b) {
@@ -831,6 +918,80 @@ Data KugouFetch(
 	data.hasData = true;
 	data.source = u"kugou"_q;
 	data.sourceDurationMs = std::int64_t(bestDuration);
+	return data;
+}
+
+Data QQMusicFetch(
+		const QString &artist,
+		const QString &title,
+		int duration,
+		int timeoutMs) {
+	auto bestMid = QString();
+	auto bestDuration = 0.;
+	auto bestScore = 0;
+	for (const auto &query : SearchQueries(artist, title)) {
+		auto url = QUrl(u"https://c.y.qq.com/soso/fcgi-bin/client_search_cp"_q);
+		auto q = QUrlQuery();
+		q.addQueryItem(u"w"_q, query);
+		q.addQueryItem(u"format"_q, u"json"_q);
+		q.addQueryItem(u"cr"_q, u"1"_q);
+		q.addQueryItem(u"n"_q, u"10"_q);
+		url.setQuery(q);
+		const auto songs = QJsonDocument::fromJson(GetBytes(url, timeoutMs, false))
+			.object().value(u"data"_q).toObject()
+			.value(u"song"_q).toObject().value(u"list"_q).toArray();
+		for (const auto &value : songs) {
+			const auto song = value.toObject();
+			auto artists = QStringList();
+			for (const auto &singer : song.value(u"singer"_q).toArray()) {
+				artists.push_back(singer.toObject().value(u"name"_q).toString());
+			}
+			const auto length = song.value(u"interval"_q).toDouble();
+			const auto score = MatchScore(
+				song.value(u"songname"_q).toString(),
+				artists.join(u", "_q),
+				length,
+				title,
+				artist,
+				duration);
+			if (score > bestScore) {
+				bestScore = score;
+				bestMid = song.value(u"songmid"_q).toString();
+				bestDuration = length;
+			}
+		}
+		if (!bestMid.isEmpty()) {
+			break;
+		}
+	}
+	if (bestMid.isEmpty()) {
+		return Data();
+	}
+	const auto body = QJsonObject{ { u"r"_q, QJsonObject{
+		{ u"module"_q, u"music.musichallSong.PlayLyricInfo"_q },
+		{ u"method"_q, u"GetPlayLyricInfo"_q },
+		{ u"param"_q, QJsonObject{ { u"songMID"_q, bestMid } } },
+	} } };
+	const auto lyric = QJsonDocument::fromJson(Net::FetchSync({
+		.url = QUrl(u"https://u.y.qq.com/cgi-bin/musicu.fcg"_q),
+		.body = QJsonDocument(body).toJson(QJsonDocument::Compact),
+		.contentType = "application/json",
+		.timeoutMs = timeoutMs,
+	})).object().value(u"r"_q).toObject()
+		.value(u"data"_q).toObject().value(u"lyric"_q).toString();
+	auto data = FromLrcText(
+		QString::fromUtf8(QByteArray::fromBase64(lyric.toLatin1())),
+		QString());
+	data.lines.erase(
+		std::remove_if(data.lines.begin(), data.lines.end(), [&](const Line &l) {
+			return l.ms < 15000 && IsHeaderLine(l.text, artist, title);
+		}),
+		data.lines.end());
+	if (!data.synced || data.lines.size() < 4) {
+		return Data();
+	}
+	data.source = u"qq music"_q;
+	data.sourceDurationMs = std::int64_t(bestDuration * 1000.);
 	return data;
 }
 
@@ -927,13 +1088,6 @@ QString GeniusText(const QString &html) {
 		lines.push_back(text);
 	}
 	return lines.join(u'\n').trimmed();
-}
-
-QString WithoutParentheses(const QString &title) {
-	static const auto groups = QRegularExpression(uR"(\s*[\(\[][^\)\]]*[\)\]])"_q);
-	auto result = title;
-	result.replace(groups, QString());
-	return result.trimmed();
 }
 
 QString GeniusFetch(
@@ -1271,7 +1425,7 @@ Data FetchExact(
 		int durationSec,
 		int timeoutMs) {
 	auto result = Data();
-	// The three timed catalogues answer in parallel, so a track waits for the slowest one only.
+	// The timed catalogues answer in parallel, so a track waits for the slowest one only.
 	auto lrclibTask = std::async(std::launch::async, [=] {
 		return BestLrclib(wantArtist, wantTitle, durationSec, timeoutMs);
 	});
@@ -1303,6 +1457,12 @@ Data FetchExact(
 			&& (!result.synced
 				|| netease.lines.size() * 10 >= result.lines.size() * 7)) {
 			result = std::move(netease);
+		}
+	}
+	if (!result.synced) {
+		// This one answers slowly, so it is asked only when the others have no timing.
+		if (auto qq = QQMusicFetch(wantArtist, wantTitle, durationSec, timeoutMs); qq.hasData) {
+			result = std::move(qq);
 		}
 	}
 	if (!result.synced && !wantArtist.isEmpty()) {
@@ -1413,7 +1573,7 @@ Data FetchExact(
 
 namespace {
 
-constexpr auto kDiskCacheVersion = 1;
+constexpr auto kDiskCacheVersion = 2;
 
 QString DiskCachePath(const QString &key) {
 	const auto hash = QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Sha1).toHex();
@@ -1449,7 +1609,9 @@ QJsonObject SerializeData(const Data &data) {
 }
 
 std::optional<Data> DeserializeData(const QJsonObject &object) {
-	if (object.value(u"version"_q).toInt() != kDiskCacheVersion) {
+	// Version 1 was filled from fewer catalogues: its timed lyrics are good, the untimed ones are searched again.
+	const auto version = object.value(u"version"_q).toInt();
+	if (version != kDiskCacheVersion && (version != 1 || !object.value(u"synced"_q).toBool())) {
 		return std::nullopt;
 	}
 	auto data = Data();

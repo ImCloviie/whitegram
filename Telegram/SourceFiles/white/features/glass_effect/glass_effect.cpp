@@ -646,7 +646,13 @@ public:
 protected:
 	bool eventFilter(QObject *object, QEvent *event) override {
 		const auto type = event->type();
-		if (type == QEvent::Show || type == QEvent::Resize) {
+		if (_spot
+			&& (type == QEvent::Resize || type == QEvent::Move)
+			&& !_blurred.isNull()
+			&& !covered()) {
+			_reach = kSpotReach;
+			_grabTimer.callOnce(1);
+		} else if (type == QEvent::Show || type == QEvent::Resize) {
 			schedule();
 		}
 		if (_spot && type == QEvent::Show) {
@@ -663,20 +669,32 @@ private:
 	static constexpr auto kGrabDelay = crl::time(150);
 	static constexpr auto kSpotRefresh = crl::time(250);
 	static constexpr auto kSpotMargin = 64;
+	// A spot that opens or moves outgrows its snapshot long before the next refresh.
+	static constexpr auto kSpotReach = 320;
 
 	void schedule() {
 		// A layer resizes every frame while it animates: grab once it rests.
 		_grabTimer.callOnce(kGrabDelay);
 	}
 
+	[[nodiscard]] bool covered() const {
+		const auto host = _host.data();
+		const auto slack = kSpotMargin / 2;
+		return !host || _grabbed.contains(QRect(
+			_layer->mapTo(host, QPoint()),
+			_layer->size()
+		).marginsAdded({ slack, slack, slack, slack }).intersected(host->rect()));
+	}
+
 	void grab() {
 		const auto host = _host.data();
+		const auto reach = std::exchange(_reach, kSpotMargin);
 		if (!host || host->size().isEmpty()) {
 			return;
 		}
 		const auto ratio = style::DevicePixelRatio();
 		// A spot keeps only its own surroundings, wide enough for the blur radius.
-		const auto margin = QMargins(kSpotMargin, kSpotMargin, kSpotMargin, kSpotMargin);
+		const auto margin = QMargins(reach, reach, reach, reach);
 		const auto area = _spot
 			? QRect(_layer->mapTo(host, QPoint()), _layer->size()).marginsAdded(
 				margin).intersected(host->rect())
@@ -739,6 +757,7 @@ private:
 	const bool _spot = false;
 	QImage _blurred;
 	QRect _grabbed;
+	int _reach = kSpotMargin;
 	base::Timer _grabTimer = base::Timer([=] {
 		grab();
 		_layer->update();

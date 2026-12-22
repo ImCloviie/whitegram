@@ -9,7 +9,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/basic_types.h"
 
 #include <QtGui/QColor>
-#include <QtGui/QImage>
 
 #include <memory>
 
@@ -22,26 +21,28 @@ class RpWidgetWrap;
 namespace WhiteUi {
 
 class LyricsBackdropRenderer;
+struct KaraokeFrame;
 
 // Layers over the karaoke background in one frame; zero opacity or alpha means the layer is not drawn.
 struct LyricsBackdropState {
 	double light = 0.;
+	double arches = 0.;
 	double glow = 0.;
 	QColor tint = QColor(0, 0, 0, 0);
 };
 
-// The karaoke background and its full-window layers, composed by the video card under the painted widgets.
+// A widget that shows recorded karaoke frames, drawn by the video card.
 class LyricsBackdrop final {
 public:
 	// Null when this build or this machine cannot compose widgets on the video card.
 	[[nodiscard]] static std::unique_ptr<LyricsBackdrop> Create(
 		QWidget *parent,
-		Fn<LyricsBackdropState()> state);
+		Fn<KaraokeFrame*()> record,
+		bool anyAdapter);
 	~LyricsBackdrop();
 
 	[[nodiscard]] QWidget *widget() const;
-	void setImages(QImage background, QImage light, QImage glow);
-	// True after a shader, a pipeline or a texture could not be made; the caller goes back to the painter.
+	// True after a failure, a lost device or on a software adapter; the caller goes back to the painter.
 	[[nodiscard]] bool failed() const;
 
 private:

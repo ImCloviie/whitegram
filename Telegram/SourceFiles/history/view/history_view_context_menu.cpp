@@ -1409,12 +1409,18 @@ void AddMessageActions(
 	if (request.item) {
 		const auto context = request.view ? request.view->context() : Context::History;
 		WhiteUi::AddHistoryAction(menu, request.item);
-		WhiteUi::AddReplayFromAction(menu, request.item);
+		if (request.selectedItems.empty()) {
+			WhiteUi::AddReplayFromAction(menu, request.item);
+		}
 		WhiteUi::AddHideMessageAction(menu, request.item);
 		WhiteUi::AddUserMessagesAction(menu, request.item);
 		WhiteUi::AddRepeatMessageAction(menu, request.item, context);
 		WhiteUi::AddMessageDetailsAction(menu, request.item);
 	}
+	WhiteUi::AddReplaySelectedAction(
+		menu,
+		list->controller(),
+		ExtractIdsList(request.selectedItems));
 
 	AddPostLinkAction(menu, request);
 	AddForwardAction(menu, request, list);

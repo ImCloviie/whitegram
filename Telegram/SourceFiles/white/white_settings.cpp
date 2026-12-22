@@ -2156,6 +2156,7 @@ void to_json(nlohmann::json &j, const WhiteSettings &s) {
 		{"privacyBlurOnShare", s._privacyBlurOnShare.current()},
 		{"privacyBlurCaptureOnly", s._privacyBlurCaptureOnly.current()},
 		{"showPrivacyBlurToggleInDrawer", s._showPrivacyBlurToggleInDrawer.current()},
+		{"showMiniGamesInDrawer", s._showMiniGamesInDrawer.current()},
 		{"showCryptoInDrawer", s._showCryptoInDrawer.current()},
 		{"showSendBotInDrawer", s._showSendBotInDrawer.current()},
 		{"showBTC", s._showBTC.current()},
@@ -2616,6 +2617,9 @@ void from_json(const nlohmann::json &j, WhiteSettings &s) {
 	s._showPrivacyBlurToggleInDrawer = j.value(
 		"showPrivacyBlurToggleInDrawer",
 		defaults._showPrivacyBlurToggleInDrawer.current());
+	s._showMiniGamesInDrawer = j.value(
+		"showMiniGamesInDrawer",
+		defaults._showMiniGamesInDrawer.current());
 
 	s._showCryptoInDrawer = j.value(
 		"showCryptoInDrawer",
@@ -2916,6 +2920,12 @@ void WhiteSettings::setPrivacyBlurCaptureOnly(bool val) {
 	if (_glassEffect.current() && _privacyBlur.current() && !_eyeBackground.current()) {
 		WhiteFeatures::GlassEffect::sync(true);
 	}
+	save();
+}
+
+void WhiteSettings::setShowMiniGamesInDrawer(bool val) {
+	if (_showMiniGamesInDrawer.current() == val) return;
+	_showMiniGamesInDrawer = val;
 	save();
 }
 

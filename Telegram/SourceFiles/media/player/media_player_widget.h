@@ -130,6 +130,7 @@ private:
 	// We switch to Type::Song only if _voiceIsActive == false.
 	// We change _voiceIsActive to false only manually or from tracksFinished().
 	AudioMsgId::Type _type = AudioMsgId::Type::Unknown;
+	rpl::event_stream<AudioMsgId::Type> _typeChanges;
 	AudioMsgId _lastSongId;
 	bool _lastSongFromAnotherSession = false;
 	bool _voiceIsActive = false;

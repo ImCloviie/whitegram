@@ -830,9 +830,8 @@ void ToggleModelDownload() {
 }
 
 TextWithEntities LocalMark() {
-	return TextWithEntities{ u"\n"_q }.append(tr::italic(TrNow(
-		"расшифровано на этом компьютере",
-		"transcribed on this computer")));
+	// The caption under a local transcription was removed on the user's request.
+	return TextWithEntities();
 }
 
 float64 TextOpacity(not_null<HistoryItem*> item) {

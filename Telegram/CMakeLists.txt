@@ -277,8 +277,28 @@ set(ayugram_files
         white/ui/components/music_island.h
         white/ui/components/music_page.cpp
         white/ui/components/music_page.h
-        white/ui/components/lyrics_pictograms.cpp
-        white/ui/components/lyrics_pictograms.h
+        white/ui/components/karaoke_canvas.cpp
+        white/ui/components/karaoke_canvas.h
+        white/ui/components/karaoke_controls.cpp
+        white/ui/components/karaoke_controls.h
+        white/ui/components/karaoke_demo.cpp
+        white/ui/components/karaoke_demo.h
+        white/ui/components/karaoke_editor.cpp
+        white/ui/components/karaoke_editor.h
+        white/ui/components/karaoke_film.cpp
+        white/ui/components/karaoke_film.h
+        white/ui/components/karaoke_film_shots.cpp
+        white/ui/components/karaoke_film_shots.h
+        white/ui/components/karaoke_girl.cpp
+        white/ui/components/karaoke_girl.h
+        white/ui/components/karaoke_icons.cpp
+        white/ui/components/karaoke_icons.h
+        white/ui/components/karaoke_scene.cpp
+        white/ui/components/karaoke_scene.h
+        white/ui/components/karaoke_stage.cpp
+        white/ui/components/karaoke_stage.h
+        white/ui/components/karaoke_word_fx.cpp
+        white/ui/components/karaoke_word_fx.h
         white/ui/components/lyrics_backdrop_gpu.cpp
         white/ui/components/lyrics_backdrop_gpu.h
         white/ui/components/lyrics_window.cpp
@@ -302,8 +322,12 @@ set(ayugram_files
         white/features/privacy_blur/privacy_blur.h
         white/features/chat_replay/chat_replay_export.cpp
         white/features/chat_replay/chat_replay_export.h
+        white/features/chat_replay/chat_replay_loader.cpp
+        white/features/chat_replay/chat_replay_loader.h
         white/features/chat_replay/chat_replay_painter.cpp
         white/features/chat_replay/chat_replay_painter.h
+        white/features/chat_replay/chat_replay_range.cpp
+        white/features/chat_replay/chat_replay_range.h
         white/features/chat_replay/chat_replay_source.cpp
         white/features/chat_replay/chat_replay_source.h
         white/features/chat_replay/chat_replay_timeline.cpp
@@ -324,6 +348,38 @@ set(ayugram_files
         white/features/chat_wrapped/chat_wrapped_style.h
         white/features/glass_effect/glass_effect.cpp
         white/features/glass_effect/glass_effect.h
+        white/features/mini_games/chess_engine.cpp
+        white/features/mini_games/chess_engine.h
+        white/features/mini_games/chess_notation.cpp
+        white/features/mini_games/chess_notation.h
+        white/features/mini_games/chess_rules.cpp
+        white/features/mini_games/chess_rules.h
+        white/features/mini_games/mines_rules.cpp
+        white/features/mini_games/mines_rules.h
+        white/features/mini_games/mini_games_api.cpp
+        white/features/mini_games/mini_games_api.h
+        white/features/mini_games/mini_games_body.cpp
+        white/features/mini_games/mini_games_body.h
+        white/features/mini_games/mini_games_chess.cpp
+        white/features/mini_games/mini_games_chess.h
+        white/features/mini_games/mini_games_invite.cpp
+        white/features/mini_games/mini_games_invite.h
+        white/features/mini_games/mini_games_leaders.cpp
+        white/features/mini_games/mini_games_leaders.h
+        white/features/mini_games/mini_games_lobby.cpp
+        white/features/mini_games/mini_games_lobby.h
+        white/features/mini_games/mini_games_look.cpp
+        white/features/mini_games/mini_games_look.h
+        white/features/mini_games/mini_games_mines.cpp
+        white/features/mini_games/mini_games_mines.h
+        white/features/mini_games/mini_games_paint.cpp
+        white/features/mini_games/mini_games_paint.h
+        white/features/mini_games/mini_games_panel.cpp
+        white/features/mini_games/mini_games_panel.h
+        white/features/mini_games/mini_games_prefs.cpp
+        white/features/mini_games/mini_games_prefs.h
+        white/features/mini_games/mini_games_state.cpp
+        white/features/mini_games/mini_games_state.h
         white/features/streamer_mode/platform/linux/streamer_mode_linux.cpp
         white/features/streamer_mode/platform/linux/streamer_mode_linux.h
         white/features/streamer_mode/platform/mac/streamer_mode_mac.mm
@@ -395,10 +451,16 @@ set(ayugram_files
         white/features/self_destruct/self_destruct.h
         white/features/self_destruct/self_destruct_box.cpp
         white/features/self_destruct/self_destruct_box.h
+        white/features/music/karaoke_preset.cpp
+        white/features/music/karaoke_preset.h
         white/features/music/karaoke_style.cpp
         white/features/music/karaoke_style.h
+        white/features/music/karaoke_effects.h
+        white/features/music/karaoke_words.h
         white/features/music/music_service.cpp
         white/features/music/music_service.h
+        white/features/music/voice_volume.cpp
+        white/features/music/voice_volume.h
         white/features/music/ytdlp.cpp
         white/features/music/ytdlp.h
         white/features/whitegram_backend/whitegram_backend.cpp

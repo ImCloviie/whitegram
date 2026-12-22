@@ -110,6 +110,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "white/white_settings.h"
+#include "white/features/mini_games/mini_games_invite.h"
+#include "white/features/mini_games/mini_games_panel.h"
 
 
 namespace InlineBots {
@@ -3094,6 +3096,11 @@ std::unique_ptr<Ui::DropdownMenu> MakeAttachBotsMenu(
 		raw->addAction(tr::lng_attach_document(tr::now), [=] {
 			attach(false);
 		}, &st::menuIconFile);
+	}
+	if (WhiteFeatures::MiniGames::CanInvite(peer)) {
+		raw->addAction(WhiteFeatures::MiniGames::InviteActionText(), [=] {
+			WhiteFeatures::MiniGames::ShowInvite(controller, peer);
+		}, &st::menuIconBot);
 	}
 	const auto moneyIndex = int(raw->actions().size());
 	if (peer->canCreatePolls(false)) {

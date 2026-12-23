@@ -10,11 +10,19 @@
 
 namespace WhiteFeatures::ConnectionBypass {
 
+enum class State {
+	Direct, // Connected without bypass.
+	Searching,
+	Active, // Connected through bypass.
+	Failed, // Neither way works.
+};
+
 void init();
 void reevaluate(bool forceRestart = false, bool userInitiated = false);
 void shutdown();
 
 [[nodiscard]] bool modeSwitchLocked();
 [[nodiscard]] rpl::producer<bool> modeSwitchLockedValue();
+[[nodiscard]] rpl::producer<State> stateValue();
 
 } // namespace AyuFeatures::ConnectionBypass

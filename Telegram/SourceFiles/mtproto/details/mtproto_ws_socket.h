@@ -11,7 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "base/timer.h"
 
-#include <QtNetwork/QSslSocket>
+#include <QtNetwork/QNetworkProxy>
 
 namespace MTP::details {
 
@@ -22,6 +22,7 @@ public:
 		const QNetworkProxy &proxy,
 		bool protocolForFiles,
 		int16 protocolDcId);
+	~WsSocket();
 
 	void connectToHost(const QString &address, int port) override;
 	bool isGoodStartNonce(bytes::const_span nonce) override;
@@ -37,56 +38,103 @@ public:
 private:
 	enum class State {
 		Idle,
-		ConnectingSsl,
-		WaitingUpgrade,
+		Connecting,
 		Connected,
 		Failed,
 	};
+	enum class Upgrade {
+		Wait,
+		Done,
+		Bad,
+	};
 
-	struct Target {
+	// One way to reach the data center.
+	struct Route {
+		QString name; // For the log and for remembering bad routes.
+		QString group; // Routes that are usually blocked together.
 		QString host;
 		QString address;
 		QString sni;
+		QString path;
+		bool front = false;
 		bool fronted = false;
 		bool plain = false;
+		bool own = false;
+		bool doubtful = false;
+	};
+	struct Attempt;
+	struct Sending {
+		int64 confirmed = 0; // By the other side.
+		int64 waiting = 0; // Sent, but not confirmed yet.
+	};
+	struct Failure {
+		Route route;
+		QString reason;
+		bool tcpConnected = false;
 	};
 
-	void handleError(int errorCode);
-	void onEncrypted();
-	void onReadyRead();
-	void sendUpgrade();
-	[[nodiscard]] bool consumeUpgradeResponse();
+	void startRound();
+	void launchNext();
+	void startAttempt(Attempt &attempt);
+	void connectTick();
+	void attemptFailed(int id, const QString &reason);
+	void attemptWon(int id);
+	[[nodiscard]] Attempt *findAttempt(int id) const;
+
+	void onTcpConnected(int id);
+	void onEncrypted(int id);
+	void onReadyRead(int id);
+	void onDisconnected(int id);
+	void onError(int id);
+	void onNoReply();
+	void sendUpgrade(Attempt &attempt);
+	[[nodiscard]] Upgrade consumeUpgradeResponse(
+		Attempt &attempt,
+		QString &reason) const;
 	[[nodiscard]] bool parseFrames();
 	void writeFrame(bytes::const_span payload, quint8 opcode);
+	void connectionLost(const QString &reason, bool blame);
+	void blameRoute() const;
+	void checkSending();
 	void fail();
-	void tryNextHost();
-	void startConnectToCurrentHost();
-	void resetSocketForRetry();
-	void onHostTimeout();
-	void onTcpTimeout();
-	void connectCurrentTarget();
-	[[nodiscard]] std::vector<Target> buildTargets() const;
+	void logNoRoute() const;
+	[[nodiscard]] QString logName(const Route &route) const;
+	[[nodiscard]] Sending sending() const;
+
+	[[nodiscard]] std::vector<Route> buildRoutes() const;
 	[[nodiscard]] crl::time connectBudget() const override;
 	[[nodiscard]] int extractDc() const;
 	[[nodiscard]] bool isTestDc() const;
 	[[nodiscard]] bool isMediaDc() const;
-	[[nodiscard]] QString pathForDc() const;
-	[[nodiscard]] QString debugTarget() const;
+	[[nodiscard]] QString dcName() const;
 
 	const int16 _protocolDcId = 0;
+	const QNetworkProxy _proxy;
+	const bool _protocolForFiles = false;
 	State _state = State::Idle;
-	QSslSocket _socket;
 	QByteArray _incoming;
 	QByteArray _appData;
-	QByteArray _secKey;
-	QString _host;
-	Target _target;
-	std::vector<Target> _hosts;
-	int _hostIndex = 0;
-	crl::time _connectBudget = 0;
-	base::Timer _hostTimer;
-	base::Timer _tcpTimer;
-	crl::time _targetDeadline = 0;
+	int64 _frameLeft = 0;
+
+	std::vector<Route> _routes;
+	int _nextRoute = 0;
+	int _lastAttemptId = 0;
+	// While connecting several attempts race, then only the winner is left.
+	std::vector<std::unique_ptr<Attempt>> _attempts;
+	std::vector<Failure> _failures;
+	crl::time _startedAt = 0;
+	crl::time _roundAt = 0;
+	crl::time _launchedAt = 0;
+	crl::time _tickedAt = 0;
+	crl::time _retryDelay = 0;
+	crl::time _connectedAt = 0;
+	crl::time _receivedAt = 0;
+	int64 _received = 0;
+	int64 _confirmedBytes = 0;
+	bool _routeConfirmed = false;
+	base::Timer _connectTimer;
+	base::Timer _replyTimer;
+	base::Timer _sendTimer;
 
 };
 

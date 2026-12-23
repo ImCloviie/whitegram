@@ -8,18 +8,25 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mtproto/details/mtproto_ws_socket.h"
 
 #include "base/invoke_queued.h"
-#include "base/timer.h"
 #include "logs.h"
 #include "mtproto/connection_abstract.h"
 #include "mtproto/details/mtproto_bypass_hosts.h"
-#include "mtproto/details/mtproto_ws_socket.h"
 
 #include <QtCore/QCryptographicHash>
+#include <QtCore/QPointer>
 #include <QtCore/QRandomGenerator>
 #include <QtNetwork/QSslConfiguration>
+#include <QtNetwork/QSslSocket>
+
+#ifdef Q_OS_WIN
+#include <winsock2.h>
+#include <mstcpip.h>
+#endif // Q_OS_WIN
 
 #include <atomic>
 #include <cstring>
+#include <map>
+#include <mutex>
 
 namespace MTP::details {
 namespace {
@@ -36,10 +43,6 @@ constexpr auto kMaxFramePayload = quint64(4 * 1024 * 1024);
 constexpr auto kMaxUpgradeResponse = 16 * 1024;
 constexpr auto kWsPort = 443;
 constexpr auto kWsPlainPort = 80;
-constexpr auto kPerHostTimeout = crl::time(3500);
-constexpr auto kFrontedHostTimeout = crl::time(7000);
-constexpr auto kFrontTcpTryTimeout = crl::time(1500);
-constexpr auto kMaxBypassConnectBudget = crl::time(75 * 1000);
 constexpr auto kFrontIp = "149.154.167.220";
 constexpr auto kFrontSni = "sprinthost.ru";
 constexpr auto kAcceptGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -48,20 +51,135 @@ constexpr auto kUserAgent =
 	"AppleWebKit/537.36 (KHTML, like Gecko) "
 	"Chrome/131.0.0.0 Safari/537.36";
 
-// Remembers which way to the front IP worked last, like tg-ws-proxy does.
+// A blocked address is usually silent, so the next one doesn't wait for it.
+constexpr auto kNextRouteDelay = crl::time(700);
+constexpr auto kRetryAllDelay = crl::time(4000);
+constexpr auto kRetryFailedDelay = crl::time(1500);
+constexpr auto kNoRouteLogPeriod = crl::time(60 * 1000);
+constexpr auto kMaxParallelAttempts = 6;
+constexpr auto kMaxGoodRoutes = 10;
+constexpr auto kMaxBadRoutes = 6;
+constexpr auto kConnectTick = crl::time(100);
+constexpr auto kTcpTimeout = crl::time(5000);
+constexpr auto kFrontTcpTryTimeout = crl::time(1500);
+constexpr auto kHandshakeTimeout = crl::time(8000);
+constexpr auto kFirstReplyTimeout = crl::time(6000);
+constexpr auto kConnectBudget = crl::time(20 * 1000);
+
+constexpr auto kLostRaceMemory = crl::time(10 * 60 * 1000);
+constexpr auto kBadRouteTime = crl::time(2 * 60 * 1000);
+constexpr auto kMaxBadRouteShift = 3;
+constexpr auto kGoodRoutesBeforeBad = 3;
+constexpr auto kShortConnectionTime = crl::time(30 * 1000);
+constexpr auto kSendCheckPeriod = crl::time(6 * 1000);
+constexpr auto kSilenceToBlame = crl::time(3000);
+constexpr auto kConfirmRouteBytes = int64(64 * 1024);
+
+// Such gaps between connect ticks or received pings mean a sleep.
+constexpr auto kSleptTickGap = crl::time(5000);
+constexpr auto kSleptSilence = crl::time(2 * 60 * 1000);
+
+// Remember which way worked last, like tg-ws-proxy does.
 std::atomic<bool> FrontingFirst = true;
-std::atomic<crl::time> FrontDownUntil = 0;
-std::atomic<crl::time> FrontLastOk = 0;
-constexpr auto kFrontDownCooldown = crl::time(2 * 60 * 1000);
+std::atomic<bool> MirrorPlainFirst = true;
+std::atomic<crl::time> NoRouteLoggedAt = 0;
 
-// Remembers whether the mirrors answered over plain ws:// last time.
-std::atomic<bool> MirrorPlainFirst = false;
+struct BadRoute {
+	crl::time until = 0;
+	crl::time lostAt = 0;
+	crl::time frozeAt = 0;
+	int times = 0;
+};
 
-[[nodiscard]] bool IsOfficialHost(const QString &host) {
-	return host.endsWith(u".web.telegram.org"_q, Qt::CaseInsensitive);
+std::mutex BadRoutesMutex;
+std::map<QString, BadRoute> BadRoutes;
+
+void BlameRoute(BadRoute &entry, crl::time now) {
+	if (entry.until <= now) {
+		entry.until = now + (kBadRouteTime << entry.times);
+		entry.times = std::min(entry.times + 1, kMaxBadRouteShift);
+	}
+}
+
+void MarkBadRoute(const QString &name) {
+	const auto guard = std::lock_guard(BadRoutesMutex);
+	BlameRoute(BadRoutes[name], crl::now());
+}
+
+// A lost network looks like a blocked route, so the first loss is a warning.
+void MarkLostRoute(const QString &name, crl::time raceStartedAt) {
+	const auto guard = std::lock_guard(BadRoutesMutex);
+	auto &entry = BadRoutes[name];
+	const auto now = crl::now();
+	const auto lostAt = entry.lostAt;
+	if (entry.times
+		|| (lostAt
+			&& raceStartedAt > lostAt
+			&& now - lostAt < kLostRaceMemory)) {
+		BlameRoute(entry, now);
+	} else if (!lostAt || now - lostAt >= kLostRaceMemory) {
+		entry.lostAt = now;
+	}
+}
+
+// A route can pass a lot of data and freeze only after that every time.
+void MarkFrozenRoute(const QString &name, crl::time connectedAt) {
+	const auto guard = std::lock_guard(BadRoutesMutex);
+	auto &entry = BadRoutes[name];
+	const auto now = crl::now();
+	const auto frozeAt = std::exchange(entry.frozeAt, now);
+	if (frozeAt
+		&& connectedAt > frozeAt
+		&& now - frozeAt < kLostRaceMemory) {
+		BlameRoute(entry, now);
+	}
+}
+
+void ForgiveLostRoute(const QString &name) {
+	const auto guard = std::lock_guard(BadRoutesMutex);
+	const auto i = BadRoutes.find(name);
+	if (i != end(BadRoutes)) {
+		i->second.lostAt = 0;
+	}
+}
+
+void MarkGoodRoute(const QString &name) {
+	const auto guard = std::lock_guard(BadRoutesMutex);
+	const auto i = BadRoutes.find(name);
+	if (i != end(BadRoutes)) {
+		i->second = { .frozeAt = i->second.frozeAt };
+	}
+}
+
+[[nodiscard]] bool IsBadRoute(const QString &name) {
+	const auto guard = std::lock_guard(BadRoutesMutex);
+	const auto i = BadRoutes.find(name);
+	return (i != end(BadRoutes)) && (i->second.until > crl::now());
+}
+
+// The next route is launched right after a doubtful one.
+[[nodiscard]] bool IsDoubtfulRoute(const QString &name) {
+	const auto guard = std::lock_guard(BadRoutesMutex);
+	const auto i = BadRoutes.find(name);
+	return (i != end(BadRoutes))
+		&& (i->second.times
+			|| (i->second.lostAt
+				&& crl::now() - i->second.lostAt < kLostRaceMemory));
 }
 
 } // namespace
+
+struct WsSocket::Attempt {
+	int id = 0;
+	Route route;
+	QSslSocket socket;
+	QByteArray incoming;
+	QByteArray secKey;
+	crl::time startedAt = 0;
+	crl::time triedAt = 0;
+	crl::time tcpConnectedAt = 0;
+	bool upgradeSent = false;
+};
 
 WsSocket::WsSocket(
 	not_null<QThread*> thread,
@@ -70,78 +188,21 @@ WsSocket::WsSocket(
 	int16 protocolDcId)
 : AbstractSocket(thread)
 , _protocolDcId(protocolDcId)
-, _hostTimer([=] { onHostTimeout(); })
-, _tcpTimer([=] { onTcpTimeout(); }) {
-	_socket.moveToThread(thread);
-	_socket.setProxy(proxy);
-	_socket.setPeerVerifyMode(QSslSocket::VerifyPeer);
-	{
-		// WHY: OpenSSL 3.5 adds an MLKEM key share, a 1.5 KB ClientHello
-		// spans two TCP segments and DPI drops it; classic groups keep
-		// the hello at ~330 bytes.
-		auto config = _socket.sslConfiguration();
-		config.setBackendConfigurationOption(
-			QByteArrayLiteral("Groups"),
-			QByteArrayLiteral("X25519:P-256:P-384"));
-		_socket.setSslConfiguration(config);
-	}
-	if (protocolForFiles) {
-		_socket.setSocketOption(
-			QAbstractSocket::SendBufferSizeSocketOption,
-			kFilesSendBufferSize);
-		_socket.setSocketOption(
-			QAbstractSocket::ReceiveBufferSizeSocketOption,
-			kFilesReceiveBufferSize);
-	}
-	const auto wrap = [&](auto handler) {
-		return [=](auto &&...args) {
-			InvokeQueued(this, [=] { handler(args...); });
-		};
-	};
-	using Error = QAbstractSocket::SocketError;
-	connect(
-		&_socket,
-		&QAbstractSocket::connected,
-		wrap([=] {
-			_tcpTimer.cancel();
-			if (_target.plain) {
-				onEncrypted();
-			}
-		}));
-	connect(
-		&_socket,
-		&QSslSocket::encrypted,
-		wrap([=] { onEncrypted(); }));
-	connect(
-		&_socket,
-		&QSslSocket::readyRead,
-		wrap([=] { onReadyRead(); }));
-	connect(
-		&_socket,
-		&QSslSocket::disconnected,
-		wrap([=] {
-			if (_state == State::Connected) {
-				_disconnected.fire({});
-			}
-		}));
-	connect(
-		&_socket,
-		&QAbstractSocket::errorOccurred,
-		wrap([=](Error e) { handleError(e); }));
+, _proxy(proxy)
+, _protocolForFiles(protocolForFiles)
+, _connectTimer([=] { connectTick(); })
+, _replyTimer([=] { onNoReply(); })
+, _sendTimer([=] { checkSending(); }) {
 }
+
+WsSocket::~WsSocket() = default;
 
 int WsSocket::extractDc() const {
 	auto dc = (_protocolDcId < 0) ? (-_protocolDcId) : int(_protocolDcId);
 	if (dc > kTestModeDcIdShift) {
 		dc -= kTestModeDcIdShift;
 	}
-	if (dc == 203) {
-		dc = 2;
-	}
-	if (dc < 1 || dc > 5) {
-		dc = 2;
-	}
-	return dc;
+	return ((dc >= 1 && dc <= 5) || dc == 203) ? dc : 2;
 }
 
 bool WsSocket::isTestDc() const {
@@ -153,62 +214,125 @@ bool WsSocket::isMediaDc() const {
 	return _protocolDcId < 0;
 }
 
-QString WsSocket::pathForDc() const {
-	return isTestDc() ? u"/apiws_test"_q : u"/apiws"_q;
+QString WsSocket::dcName() const {
+	return QString::number(extractDc())
+		+ (isMediaDc() ? u"m"_q : QString())
+		+ (isTestDc() ? u"t"_q : QString());
 }
 
-std::vector<WsSocket::Target> WsSocket::buildTargets() const {
+std::vector<WsSocket::Route> WsSocket::buildRoutes() const {
 	const auto dc = extractDc();
-	auto result = std::vector<Target>();
-	auto front = std::vector<Target>();
-	// WHY: DPI lets a TLS hello for a Russian domain through, and the
-	// front IP still serves kws hosts of DC 2 and 4 behind it.
+	const auto defaultPath = isTestDc() ? u"/apiws_test"_q : u"/apiws"_q;
+	const auto primary = u"kws%1.web.telegram.org"_q.arg(dc);
+	const auto media = u"kws%1-1.web.telegram.org"_q.arg(dc);
+
+	// DPI lets a hello for a Russian domain through to DC 2 and 4.
+	auto front = std::vector<Route>();
 	if (!isTestDc() && (dc == 2 || dc == 4)) {
-		const auto primary = u"kws%1.web.telegram.org"_q.arg(dc);
-		const auto media = u"kws%1-1.web.telegram.org"_q.arg(dc);
+		const auto frontedFirst = FrontingFirst.load();
 		const auto names = isMediaDc()
 			? std::vector<QString>{ media, primary }
 			: std::vector<QString>{ primary };
-		const auto frontedFirst = FrontingFirst.load();
-		const auto ip = QString::fromLatin1(kFrontIp);
 		for (const auto &name : names) {
 			for (const auto fronted : { frontedFirst, !frontedFirst }) {
+				const auto sni = fronted
+					? QString::fromLatin1(kFrontSni)
+					: name;
 				front.push_back({
+					.name = u"%1 via front, sni %2"_q.arg(name, sni),
+					.group = QString::fromLatin1(kFrontIp),
 					.host = name,
-					.address = ip,
-					.sni = fronted ? QString::fromLatin1(kFrontSni) : name,
+					.address = QString::fromLatin1(kFrontIp),
+					.sni = sni,
+					.path = defaultPath,
+					.front = true,
 					.fronted = fronted,
 				});
 			}
 		}
 	}
+
+	auto mirrors = std::vector<Route>();
 	const auto hosts = ResolveBypassHosts({
 		.dc = dc,
-		.isMedia = isMediaDc(),
 		.isTestDc = isTestDc(),
 	});
 	const auto plainFirst = MirrorPlainFirst.load();
-	for (const auto &host : hosts) {
-		if (IsOfficialHost(host)) {
-			result.push_back({ .host = host, .address = host, .sni = host });
-			continue;
-		}
-		// WHY: since 16.11.2026 mirror SNI is blocked, plain ws:// on port 80 passes.
-		for (const auto plain : { plainFirst, !plainFirst }) {
-			result.push_back({
-				.host = host,
-				.address = host,
-				.sni = host,
-				.plain = plain,
-			});
+	const auto addMirror = [&](const BypassHost &host, bool plain) {
+		mirrors.push_back({
+			.name = host.host + (plain ? u":80"_q : u":443"_q),
+			.group = (plain ? u"mirrors:80"_q : u"mirrors:443"_q),
+			.host = host.host,
+			.address = host.host,
+			.sni = host.host,
+			.path = host.path.isEmpty() ? defaultPath : host.path,
+			.plain = plain,
+			.own = host.own,
+		});
+	};
+	for (auto i = 0; i != int(hosts.size()); ++i) {
+		// One mirror is enough to notice that the other scheme works.
+		if (hosts[i].own || hosts.size() == 1) {
+			addMirror(hosts[i], plainFirst);
+			addMirror(hosts[i], !plainFirst);
+		} else if (i == 1) {
+			addMirror(hosts[i], !plainFirst);
+			addMirror(hosts[i], plainFirst);
+		} else {
+			addMirror(hosts[i], plainFirst);
 		}
 	}
-	const auto frontDown = (crl::now() < FrontDownUntil.load());
-	result.insert(
-		frontDown ? end(result) : begin(result),
-		begin(front),
-		end(front));
-	return result;
+
+	auto all = std::vector<Route>();
+	const auto append = [&](const std::vector<Route> &list, int from, int till) {
+		for (auto i = from; i < std::min(till, int(list.size())); ++i) {
+			all.push_back(list[i]);
+		}
+	};
+	const auto count = int(front.size() + mirrors.size());
+	append(front, 0, 2);
+	append(mirrors, 0, 2);
+	if (dc != 203) {
+		const auto &name = isMediaDc() ? media : primary;
+		all.push_back({
+			.name = name,
+			.group = name,
+			.host = name,
+			.address = name,
+			.sni = name,
+			.path = defaultPath,
+		});
+	}
+	append(front, 2, count);
+	append(mirrors, 2, count);
+
+	auto good = std::vector<Route>();
+	auto bad = std::vector<Route>();
+	for (auto &route : all) {
+		route.doubtful = IsDoubtfulRoute(route.name)
+			|| IsDoubtfulRoute(route.group);
+		if (IsBadRoute(route.name)
+			|| (route.front && IsBadRoute(route.group))) {
+			if (int(bad.size()) < kMaxBadRoutes) {
+				bad.push_back(std::move(route));
+			}
+		} else if (int(good.size()) < kMaxGoodRoutes) {
+			good.push_back(std::move(route));
+		}
+	}
+	// A lost network could make the best route bad, so it doesn't wait long.
+	const auto best = ranges::find_if(bad, [](const Route &route) {
+		return route.front || route.own;
+	});
+	if (best != end(bad) && int(good.size()) > kGoodRoutesBeforeBad) {
+		good.insert(begin(good) + kGoodRoutesBeforeBad, std::move(*best));
+		bad.erase(best);
+	}
+	good.insert(
+		end(good),
+		std::make_move_iterator(begin(bad)),
+		std::make_move_iterator(end(bad)));
+	return good;
 }
 
 void WsSocket::connectToHost(const QString &address, int port) {
@@ -217,257 +341,378 @@ void WsSocket::connectToHost(const QString &address, int port) {
 	if (_state != State::Idle) {
 		return;
 	}
-	_hosts = buildTargets();
-	_hostIndex = 0;
-	auto budget = crl::time(0);
-	for (const auto &target : _hosts) {
-		budget += (target.address != target.host)
-			? kFrontedHostTimeout
-			: kPerHostTimeout;
-	}
-	_connectBudget = std::clamp(
-		budget,
-		kPerHostTimeout,
-		kMaxBypassConnectBudget);
-	startConnectToCurrentHost();
+	_state = State::Connecting;
+	_startedAt = _tickedAt = crl::now();
+	_retryDelay = kRetryFailedDelay;
+	_connectTimer.callEach(kConnectTick);
+	startRound();
+}
+
+void WsSocket::startRound() {
+	_failures.clear();
+	_routes = buildRoutes();
+	_nextRoute = 0;
+	_roundAt = crl::now();
+	launchNext();
 }
 
 crl::time WsSocket::connectBudget() const {
-	return _connectBudget;
+	return kConnectBudget;
 }
 
-void WsSocket::onHostTimeout() {
-	if (_state == State::Failed || _state == State::Connected) {
+WsSocket::Attempt *WsSocket::findAttempt(int id) const {
+	for (const auto &attempt : _attempts) {
+		if (attempt->id == id) {
+			return attempt.get();
+		}
+	}
+	return nullptr;
+}
+
+void WsSocket::launchNext() {
+	if (_nextRoute >= int(_routes.size())
+		|| int(_attempts.size()) >= kMaxParallelAttempts) {
 		return;
 	}
-	LOG(("Bypass WS: timeout on %1 (%2/%3), switching host"
-		).arg(debugTarget()
-		).arg(_hostIndex + 1
-		).arg(int(_hosts.size())));
-	_hostTimer.cancel();
-	_tcpTimer.cancel();
-	_socket.abort();
-	tryNextHost();
-}
-
-QString WsSocket::debugTarget() const {
-	return (_target.address == _target.host)
-		? (_target.plain ? (_target.host + u":80"_q) : _target.host)
-		: u"%1 via %2 sni %3"_q.arg(
-			_target.host,
-			_target.address,
-			_target.sni);
-}
-
-void WsSocket::startConnectToCurrentHost() {
-	if (_hostIndex < 0 || _hostIndex >= int(_hosts.size())) {
-		fail();
-		return;
+	_attempts.push_back(std::make_unique<Attempt>());
+	const auto raw = _attempts.back().get();
+	raw->route = _routes[_nextRoute++];
+	raw->startedAt = _launchedAt = crl::now();
+	if (raw->route.doubtful) {
+		_launchedAt -= kNextRouteDelay;
 	}
-	_target = _hosts[_hostIndex];
-	_host = _target.host;
-	_incoming.clear();
-	_appData.clear();
-	_secKey.clear();
-	_state = State::ConnectingSsl;
-	LOG(("Bypass WS: connecting %1 (%2/%3, dc path %4)"
-		).arg(debugTarget()
-		).arg(_hostIndex + 1
-		).arg(int(_hosts.size())
-		).arg(pathForDc()));
-	const auto direct = (_target.address != _target.host);
-	const auto timeout = direct ? kFrontedHostTimeout : kPerHostTimeout;
-	_targetDeadline = crl::now() + timeout;
-	_hostTimer.callOnce(timeout);
-	connectCurrentTarget();
+
+	auto &socket = raw->socket;
+	socket.setProxy(_proxy);
+	// DPI drops a hello of two TCP segments, so no big MLKEM key share.
+	auto config = socket.sslConfiguration();
+	config.setBackendConfigurationOption(
+		QByteArrayLiteral("Groups"),
+		QByteArrayLiteral("X25519:P-256:P-384"));
+	socket.setSslConfiguration(config);
+	if (_protocolForFiles) {
+		socket.setSocketOption(
+			QAbstractSocket::SendBufferSizeSocketOption,
+			kFilesSendBufferSize);
+		socket.setSocketOption(
+			QAbstractSocket::ReceiveBufferSizeSocketOption,
+			kFilesReceiveBufferSize);
+	}
+
+	// The id is taken on emit, so a late event can't pass for a new one.
+	const auto wrap = [&](void (WsSocket::*handler)(int)) {
+		return [=] {
+			InvokeQueued(this, [=, id = raw->id] { (this->*handler)(id); });
+		};
+	};
+	connect(
+		&socket,
+		&QAbstractSocket::connected,
+		wrap(&WsSocket::onTcpConnected));
+	connect(&socket, &QSslSocket::encrypted, wrap(&WsSocket::onEncrypted));
+	connect(&socket, &QSslSocket::readyRead, wrap(&WsSocket::onReadyRead));
+	connect(
+		&socket,
+		&QSslSocket::disconnected,
+		wrap(&WsSocket::onDisconnected));
+	connect(
+		&socket,
+		&QAbstractSocket::errorOccurred,
+		wrap(&WsSocket::onError));
+
+	startAttempt(*raw);
 }
 
-void WsSocket::connectCurrentTarget() {
-	// WHY: the network drops about every third SYN to the front IP while a
-	// good connect takes under half a second, so retry quickly instead.
-	if (_target.address != _target.host) {
-		_tcpTimer.callOnce(kFrontTcpTryTimeout);
-	}
-	if (_target.plain) {
-		_socket.connectToHost(
-			_target.address,
+void WsSocket::startAttempt(Attempt &attempt) {
+	attempt.id = ++_lastAttemptId;
+	attempt.triedAt = crl::now();
+	const auto &route = attempt.route;
+	auto &socket = attempt.socket;
+	if (route.plain) {
+		socket.connectToHost(
+			route.address,
 			kWsPlainPort,
 			QIODevice::ReadWrite,
 			QAbstractSocket::IPv4Protocol);
 		return;
 	}
-	// WHY: a fronted hello names another domain, so the certificate can't
-	// match; MTProto itself authenticates the server.
-	_socket.setPeerVerifyMode(_target.fronted
+	// The certificate can't match here, MTProto authenticates the server.
+	socket.setPeerVerifyMode(route.fronted
 		? QSslSocket::VerifyNone
 		: QSslSocket::VerifyPeer);
-	_socket.setPeerVerifyName(_target.sni);
-	_socket.connectToHostEncrypted(
-		_target.address,
+	socket.setPeerVerifyName(route.sni);
+	socket.connectToHostEncrypted(
+		route.address,
 		kWsPort,
-		_target.sni,
+		route.sni,
 		QIODevice::ReadWrite,
 		QAbstractSocket::IPv4Protocol);
 }
 
-void WsSocket::onTcpTimeout() {
-	if (_state != State::ConnectingSsl
-		|| _socket.state() == QAbstractSocket::ConnectedState) {
+void WsSocket::connectTick() {
+	if (_state != State::Connecting) {
+		_connectTimer.cancel();
 		return;
 	}
-	if (_targetDeadline - crl::now() < crl::time(300)) {
+	const auto now = crl::now();
+	if (now - std::exchange(_tickedAt, now) > kSleptTickGap) {
+		_attempts.clear();
+		_retryDelay = kRetryFailedDelay;
+		startRound();
 		return;
 	}
-	LOG(("Bypass WS: no TCP answer from %1, retrying").arg(debugTarget()));
-	_socket.abort();
-	connectCurrentTarget();
+	auto failed = std::vector<std::pair<int, QString>>();
+	for (const auto &attempt : _attempts) {
+		if (const auto since = attempt->tcpConnectedAt) {
+			if (now - since >= kHandshakeTimeout) {
+				failed.emplace_back(attempt->id, attempt->upgradeSent
+					? u"no WebSocket answer"_q
+					: u"no TLS answer"_q);
+			}
+		} else if (now - attempt->startedAt >= kTcpTimeout) {
+			failed.emplace_back(attempt->id, u"no TCP answer"_q);
+		} else if (attempt->route.front
+			&& now - attempt->triedAt >= kFrontTcpTryTimeout) {
+			// About every third SYN to the front IP gets dropped.
+			attempt->socket.abort();
+			startAttempt(*attempt);
+		}
+	}
+	for (const auto &[id, reason] : failed) {
+		attemptFailed(id, reason);
+	}
+	if (_nextRoute < int(_routes.size())) {
+		if (now - _launchedAt >= kNextRouteDelay) {
+			launchNext();
+		}
+	} else if (now - _launchedAt >= (_attempts.empty()
+		? _retryDelay
+		: kRetryAllDelay)) {
+		_retryDelay = std::min(_retryDelay * 2, kRetryAllDelay);
+		// An error here would make the session wait longer and longer.
+		logNoRoute();
+		startRound();
+		NotifyBypassHostsExhausted();
+	}
 }
 
-void WsSocket::resetSocketForRetry() {
-	_tcpTimer.cancel();
-	_hostTimer.cancel();
-	_state = State::Idle;
-	_socket.abort();
-	_incoming.clear();
-	_appData.clear();
-	_secKey.clear();
-}
-
-void WsSocket::tryNextHost() {
-	if (_state == State::Failed || _state == State::Connected) {
+void WsSocket::attemptFailed(int id, const QString &reason) {
+	const auto i = ranges::find(_attempts, id, &Attempt::id);
+	if (i == end(_attempts) || _state != State::Connecting) {
 		return;
 	}
-	const auto isFront = [](const Target &target) {
-		return (target.address != target.host);
+	_failures.push_back({ (*i)->route, reason, (*i)->tcpConnectedAt != 0 });
+	_attempts.erase(i);
+	launchNext();
+}
+
+QString WsSocket::logName(const Route &route) const {
+	return route.own ? u"own mirror"_q : route.name;
+}
+
+void WsSocket::logNoRoute() const {
+	const auto now = crl::now();
+	const auto last = NoRouteLoggedAt.load();
+	if (last && now - last < kNoRouteLogPeriod) {
+		return;
+	}
+	NoRouteLoggedAt = now;
+	auto list = QStringList();
+	for (const auto &failure : _failures) {
+		list.push_back(logName(failure.route) + u" - "_q + failure.reason);
+	}
+	for (const auto &attempt : _attempts) {
+		list.push_back(logName(attempt->route) + u" - still waiting"_q);
+	}
+	LOG(("Bypass WS: dc %1, no route in %2 ms: %3"
+		).arg(dcName()
+		).arg(now - _startedAt
+		).arg(list.join(u"; "_q)));
+}
+
+void WsSocket::attemptWon(int id) {
+	const auto now = crl::now();
+	auto winner = std::unique_ptr<Attempt>();
+	auto skipped = QStringList();
+	const auto lost = [&](const Route &route, bool tcpConnected) {
+		MarkLostRoute(route.name, _roundAt);
+		if (!route.front || !tcpConnected) {
+			MarkLostRoute(route.group, _roundAt);
+		}
 	};
-	if (isFront(_target)) {
-		const auto next = _hostIndex + 1;
-		const auto lastFront = (next >= int(_hosts.size()))
-			|| !isFront(_hosts[next]);
-		const auto now = crl::now();
-		if (lastFront && now - FrontLastOk.load() > kFrontDownCooldown) {
-			FrontDownUntil = now + kFrontDownCooldown;
+	for (const auto &failure : _failures) {
+		if (failure.tcpConnected) {
+			MarkBadRoute(failure.route.name);
+		} else {
+			lost(failure.route, false);
 		}
-	} else if (!_host.isEmpty()) {
-		// A mirror is bad only once both its TLS and plain tries failed.
-		const auto next = _hostIndex + 1;
-		if (next >= int(_hosts.size()) || _hosts[next].host != _host) {
-			NotifyBypassHostResult(_host, false);
+		skipped.push_back(logName(failure.route) + u" - "_q + failure.reason);
+	}
+	for (auto &attempt : _attempts) {
+		if (attempt->id == id) {
+			winner = std::move(attempt);
+		} else if (now - attempt->startedAt >= kNextRouteDelay) {
+			lost(attempt->route, attempt->tcpConnectedAt != 0);
+			skipped.push_back(logName(attempt->route) + u" - slow"_q);
 		}
 	}
-	++_hostIndex;
-	if (_hostIndex >= int(_hosts.size())) {
-		LOG(("Bypass WS: all %1 hosts failed").arg(int(_hosts.size())));
-		fail();
-		return;
+	_attempts.clear();
+	_failures.clear();
+	_connectTimer.cancel();
+	_incoming = base::take(winner->incoming);
+	_attempts.push_back(std::move(winner));
+	_state = State::Connected;
+	_connectedAt = _receivedAt = now;
+
+	const auto &route = _attempts.front()->route;
+	ForgiveLostRoute(route.name);
+	if (route.group != route.name) {
+		MarkGoodRoute(route.group);
 	}
-	resetSocketForRetry();
-	startConnectToCurrentHost();
+	LOG(("Bypass WS: dc %1 connected in %2 ms through %3%4"
+		).arg(dcName()
+		).arg(now - _startedAt
+		).arg(logName(route)
+		).arg(skipped.isEmpty()
+			? QString()
+			: (u", skipped: "_q + skipped.join(u"; "_q))));
+	if (route.front) {
+		FrontingFirst = route.fronted;
+	} else if (!route.host.endsWith(u".web.telegram.org"_q)) {
+		MirrorPlainFirst = route.plain;
+	}
+	_connected.fire({});
 }
 
-void WsSocket::onEncrypted() {
-	if (_state != State::ConnectingSsl) {
+void WsSocket::onTcpConnected(int id) {
+	const auto attempt = findAttempt(id);
+	if (!attempt || _state != State::Connecting) {
 		return;
 	}
-	_state = State::WaitingUpgrade;
-	sendUpgrade();
+	attempt->tcpConnectedAt = crl::now();
+	if (attempt->route.plain) {
+		sendUpgrade(*attempt);
+	}
 }
 
-void WsSocket::sendUpgrade() {
+void WsSocket::onEncrypted(int id) {
+	const auto attempt = findAttempt(id);
+	if (attempt && _state == State::Connecting) {
+		sendUpgrade(*attempt);
+	}
+}
+
+void WsSocket::sendUpgrade(Attempt &attempt) {
 	auto keyBytes = QByteArray(16, Qt::Uninitialized);
 	auto *rng = QRandomGenerator::global();
 	for (auto i = 0; i != keyBytes.size(); ++i) {
 		keyBytes[i] = char(rng->bounded(256));
 	}
-	_secKey = keyBytes.toBase64();
+	attempt.secKey = keyBytes.toBase64();
+	attempt.upgradeSent = true;
 
 	auto request = QByteArray();
-	request += "GET " + pathForDc().toLatin1() + " HTTP/1.1\r\n";
-	request += "Host: " + _host.toLatin1() + "\r\n";
+	request += "GET " + attempt.route.path.toLatin1() + " HTTP/1.1\r\n";
+	request += "Host: " + attempt.route.host.toLatin1() + "\r\n";
 	request += "Upgrade: websocket\r\n";
 	request += "Connection: Upgrade\r\n";
-	request += "Sec-WebSocket-Key: " + _secKey + "\r\n";
+	request += "Sec-WebSocket-Key: " + attempt.secKey + "\r\n";
 	request += "Sec-WebSocket-Version: 13\r\n";
 	request += "Sec-WebSocket-Protocol: binary\r\n";
 	request += "Origin: https://web.telegram.org\r\n";
 	request += "User-Agent: " + QByteArray(kUserAgent) + "\r\n";
 	request += "\r\n";
-	_socket.write(request);
+	attempt.socket.write(request);
 }
 
-bool WsSocket::consumeUpgradeResponse() {
-	const auto end = _incoming.indexOf("\r\n\r\n");
+auto WsSocket::consumeUpgradeResponse(
+	Attempt &attempt,
+	QString &reason) const
+-> Upgrade {
+	auto &incoming = attempt.incoming;
+	const auto end = incoming.indexOf("\r\n\r\n");
 	if (end < 0) {
-		return (_incoming.size() < kMaxUpgradeResponse);
+		reason = u"too long answer"_q;
+		return (incoming.size() < kMaxUpgradeResponse)
+			? Upgrade::Wait
+			: Upgrade::Bad;
 	}
-	const auto head = _incoming.left(end);
-	const auto lines = head.split('\n');
-	const auto status = lines.isEmpty()
-		? QByteArray()
-		: lines.front().trimmed();
+	const auto lines = incoming.left(end).split('\n');
+	const auto status = lines.front().trimmed();
 	if (!status.contains(" 101")) {
-		LOG(("Bypass WS: bad upgrade status for %1: %2").arg(
-			debugTarget(),
-			QString::fromLatin1(status)));
-		return false;
+		reason = u"answered "_q + QString::fromLatin1(status.left(40));
+		return Upgrade::Bad;
 	}
 	const auto expected = QCryptographicHash::hash(
-		_secKey + QByteArray::fromRawData(kAcceptGuid, int(strlen(kAcceptGuid))),
+		attempt.secKey + QByteArray(kAcceptGuid),
 		QCryptographicHash::Sha1).toBase64();
-	auto accepted = false;
 	for (const auto &line : lines) {
 		const auto colon = line.indexOf(':');
-		if (colon < 0) {
-			continue;
+		if (colon >= 0
+			&& line.left(colon).trimmed().toLower() == "sec-websocket-accept"
+			&& line.mid(colon + 1).trimmed() == expected) {
+			incoming.remove(0, end + 4);
+			return Upgrade::Done;
 		}
-		if (line.left(colon).trimmed().toLower() != "sec-websocket-accept") {
-			continue;
-		}
-		accepted = (line.mid(colon + 1).trimmed() == expected);
-		break;
 	}
-	if (!accepted) {
-		return false;
-	}
-	_incoming.remove(0, end + 4);
-	_state = State::Connected;
-	_hostTimer.cancel();
-	LOG(("Bypass WS: connected to %1").arg(debugTarget()));
-	NotifyBypassConnected();
-	if (_target.address == _target.host) {
-		NotifyBypassHostResult(_host, true);
-		if (!IsOfficialHost(_host)) {
-			MirrorPlainFirst = _target.plain;
-		}
-	} else {
-		FrontingFirst = _target.fronted;
-		FrontDownUntil = 0;
-		FrontLastOk = crl::now();
-	}
-	_connected.fire({});
-	return true;
+	reason = u"wrong WebSocket key"_q;
+	return Upgrade::Bad;
 }
 
-void WsSocket::onReadyRead() {
-	if (_state == State::WaitingUpgrade) {
-		_incoming.append(_socket.readAll());
-		if (!consumeUpgradeResponse()) {
-			tryNextHost();
+void WsSocket::onReadyRead(int id) {
+	const auto attempt = findAttempt(id);
+	if (!attempt) {
+		return;
+	} else if (_state == State::Connecting) {
+		if (!attempt->upgradeSent) {
 			return;
-		} else if (_state != State::Connected) {
+		}
+		attempt->incoming.append(attempt->socket.readAll());
+		auto reason = QString();
+		const auto upgrade = consumeUpgradeResponse(*attempt, reason);
+		if (upgrade == Upgrade::Bad) {
+			attemptFailed(id, reason);
+			return;
+		} else if (upgrade == Upgrade::Wait) {
+			return;
+		}
+		attemptWon(id);
+		if (_state != State::Connected) {
 			return;
 		}
 	} else if (_state == State::Connected) {
-		_incoming.append(_socket.readAll());
+		_incoming.append(attempt->socket.readAll());
 	} else {
 		return;
 	}
-	if (!parseFrames()) {
-		fail();
-		return;
-	}
-	if (!_appData.isEmpty()) {
+	const auto was = _appData.size();
+	const auto alive = parseFrames();
+	if (_appData.size() > was) {
+		const auto &route = attempt->route;
+		if (!_received) {
+			NotifyBypassConnected();
+			if (!route.host.endsWith(u".web.telegram.org"_q)) {
+				NotifyBypassHostWorked(route.host, route.own);
+			}
+		}
+		_replyTimer.cancel();
+		_receivedAt = crl::now();
+		_received += _appData.size() - was;
+		if (!_routeConfirmed && _received >= kConfirmRouteBytes) {
+			_routeConfirmed = true;
+			MarkGoodRoute(route.name);
+		}
+		// The last data before a close can carry an error code.
+		const auto weak = QPointer<QObject>(this);
 		_readyRead.fire({});
+		if (!weak || _state != State::Connected) {
+			return;
+		}
+	}
+	if (!alive) {
+		connectionLost(
+			u"closed by the server"_q,
+			crl::now() - _connectedAt < kShortConnectionTime);
 	}
 }
 
@@ -476,7 +721,14 @@ bool WsSocket::parseFrames() {
 	const auto size = _incoming.size();
 	const auto data = reinterpret_cast<const uchar*>(_incoming.constData());
 	while (true) {
-		if (size - offset < 2) {
+		// A big frame through a slow network must not look like silence.
+		if (_frameLeft > 0) {
+			const auto part = std::min(_frameLeft, int64(size - offset));
+			_appData.append(_incoming.constData() + offset, part);
+			_frameLeft -= part;
+			offset += int(part);
+		}
+		if (_frameLeft > 0 || size - offset < 2) {
 			break;
 		}
 		const auto first = data[offset];
@@ -504,6 +756,11 @@ bool WsSocket::parseFrames() {
 		}
 		if (length > kMaxFramePayload) {
 			return false;
+		}
+		if (opcode <= kOpcodeBinary && !masked) {
+			_frameLeft = int64(length);
+			offset += header;
+			continue;
 		}
 		if (masked) {
 			header += 4;
@@ -578,7 +835,55 @@ void WsSocket::writeFrame(bytes::const_span payload, quint8 opcode) {
 	for (auto i = 0; i != int(length); ++i) {
 		frame.append(char(from[i] ^ maskBytes[i % 4]));
 	}
-	_socket.write(frame);
+	_attempts.front()->socket.write(frame);
+	if (!_sendTimer.isActive()) {
+		_confirmedBytes = sending().confirmed;
+		_sendTimer.callOnce(kSendCheckPeriod);
+	}
+}
+
+WsSocket::Sending WsSocket::sending() const {
+	auto result = Sending();
+#ifdef Q_OS_WIN
+	if (_proxy.type() == QNetworkProxy::Socks5Proxy) {
+		return result; // It has no real descriptor.
+	}
+	auto version = DWORD(0);
+	auto info = TCP_INFO_v0();
+	auto size = DWORD(0);
+	const auto failed = WSAIoctl(
+		SOCKET(_attempts.front()->socket.socketDescriptor()),
+		SIO_TCP_INFO,
+		&version,
+		sizeof(version),
+		&info,
+		sizeof(info),
+		&size,
+		nullptr,
+		nullptr);
+	if (!failed) {
+		result.waiting = info.BytesInFlight;
+		result.confirmed = int64(info.BytesOut)
+			- int64(info.BytesRetrans)
+			- int64(info.BytesInFlight);
+	}
+#endif // Q_OS_WIN
+	return result;
+}
+
+// The session gives a minute to a file part, a frozen route is seen sooner.
+void WsSocket::checkSending() {
+	if (_state != State::Connected) {
+		return;
+	}
+	const auto now = sending();
+	if (!now.waiting) {
+		return;
+	} else if (now.confirmed == std::exchange(_confirmedBytes, now.confirmed)) {
+		connectionLost(u"sending is stuck"_q, true);
+	} else {
+		_sendTimer.callOnce(kSendCheckPeriod);
+	}
 }
 
 bool WsSocket::isGoodStartNonce(bytes::const_span nonce) {
@@ -607,15 +912,33 @@ bool WsSocket::isGoodStartNonce(bytes::const_span nonce) {
 }
 
 void WsSocket::timedOut() {
-	if (_state == State::Failed || _state == State::Connected) {
-		return;
+	if (_state == State::Connected) {
+		// Some networks freeze a connection after the first kilobytes.
+		const auto &route = _attempts.front()->route;
+		if (crl::now() - _receivedAt >= kSilenceToBlame) {
+			blameRoute();
+		}
+		LOG(("Bypass WS: dc %1, no answer through %2 after %3 KB in %4 s"
+			).arg(dcName()
+			).arg(logName(route)
+			).arg(_received / 1024
+			).arg((crl::now() - _connectedAt) / 1000));
+	} else if (_state == State::Connecting) {
+		logNoRoute();
+		NotifyBypassHostsExhausted();
 	}
-	onHostTimeout();
+}
+
+void WsSocket::onNoReply() {
+	if (_state == State::Connected && !_received) {
+		NotifyBypassHostsExhausted();
+		connectionLost(u"no first answer"_q, true);
+	}
 }
 
 bool WsSocket::isConnected() {
-	return (_state == State::Connected)
-		&& (_socket.state() == QAbstractSocket::ConnectedState);
+	// Events are queued, so the last data is read after the socket closes.
+	return (_state == State::Connected);
 }
 
 bool WsSocket::hasBytesAvailable() {
@@ -638,6 +961,9 @@ void WsSocket::write(bytes::const_span prefix, bytes::const_span buffer) {
 	if (_state != State::Connected) {
 		return;
 	}
+	if (!_received && !_replyTimer.isActive()) {
+		_replyTimer.callOnce(kFirstReplyTimeout);
+	}
 	if (prefix.empty()) {
 		writeFrame(buffer, kOpcodeBinary);
 		return;
@@ -651,49 +977,76 @@ void WsSocket::write(bytes::const_span prefix, bytes::const_span buffer) {
 }
 
 int32 WsSocket::debugState() {
-	return int32(_socket.state());
+	return _attempts.empty()
+		? int32(QAbstractSocket::UnconnectedState)
+		: int32(_attempts.front()->socket.state());
 }
 
 QString WsSocket::debugPostfix() const {
-	return u" (wss:%1)"_q.arg(_host.isEmpty()
-		? u"pending"_q
-		: _host);
+	return u" (wss)"_q;
 }
 
-void WsSocket::handleError(int errorCode) {
-	if (_state == State::Idle || _state == State::Failed) {
+void WsSocket::onDisconnected(int id) {
+	if (_state == State::Connected && findAttempt(id)) {
+		_state = State::Failed;
+		_disconnected.fire({});
+	}
+}
+
+void WsSocket::onError(int id) {
+	const auto attempt = findAttempt(id);
+	if (!attempt) {
 		return;
 	}
-	if (_state == State::Connected) {
-		logError(errorCode, _socket.errorString());
-		LOG(("Bypass WS: error on %1 after connect: %2").arg(
-			debugTarget(),
-			_socket.errorString()));
-		fail();
-		return;
+	const auto text = attempt->socket.errorString();
+	if (_state == State::Connecting) {
+		attemptFailed(id, (!attempt->tcpConnectedAt
+			? u"TCP: "_q
+			: !attempt->upgradeSent
+			? u"TLS: "_q
+			: u"WebSocket: "_q) + (attempt->route.own
+				? u"error %1"_q.arg(int(attempt->socket.error()))
+				: text));
+	} else if (_state == State::Connected) {
+		logError(attempt->socket.error(), text);
+		connectionLost(
+			attempt->route.own ? u"error"_q : text,
+			crl::now() - _connectedAt < kShortConnectionTime);
 	}
-	LOG(("Bypass WS: error on %1: %2").arg(
-		debugTarget(),
-		_socket.errorString()));
-	tryNextHost();
+}
+
+// A route that already carried enough data gets a warning first.
+void WsSocket::blameRoute() const {
+	const auto &route = _attempts.front()->route;
+	if (crl::now() - _receivedAt >= kSleptSilence) {
+		return;
+	} else if (_routeConfirmed) {
+		MarkFrozenRoute(route.name, _connectedAt);
+	} else {
+		MarkBadRoute(route.name);
+	}
+}
+
+void WsSocket::connectionLost(const QString &reason, bool blame) {
+	const auto &route = _attempts.front()->route;
+	if (blame) {
+		blameRoute();
+	}
+	LOG(("Bypass WS: dc %1 lost %2 after %3 KB in %4 s: %5"
+		).arg(dcName()
+		).arg(logName(route)
+		).arg(_received / 1024
+		).arg((crl::now() - _connectedAt) / 1000
+		).arg(reason));
+	fail();
 }
 
 void WsSocket::fail() {
 	if (_state == State::Failed) {
 		return;
 	}
-	_hostTimer.cancel();
-	_tcpTimer.cancel();
-	const auto wasConnected = (_state == State::Connected);
-	LOG(("Bypass WS: failed after %1/%2 hosts").arg(
-		std::min(_hostIndex + 1, int(_hosts.size()))
-	).arg(int(_hosts.size())));
 	_state = State::Failed;
-	// WHY: a drop of a working tunnel is not a sign that bypass is useless,
-	// falling back to blocked TCP for minutes would only cut the user off.
-	if (!wasConnected) {
-		NotifyBypassHostsExhausted();
-	}
+	_replyTimer.cancel();
 	_error.fire({});
 }
 

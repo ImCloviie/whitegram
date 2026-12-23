@@ -13,6 +13,7 @@
 #include "main/main_session_settings.h"
 #include "white/white_settings.h"
 #include "white/features/custom_profile_background/custom_profile_background.h"
+#include "white/features/connection_bypass/bypass_hosts.h"
 #include "white/features/connection_bypass/connection_bypass.h"
 #include "white/features/tg_ws_proxy/tg_ws_proxy.h"
 #include "white/ui/whitegram_startup_animation.h"
@@ -4561,11 +4562,13 @@ void ShowBypassCustomMirrorBox(not_null<Ui::GenericBox*> box) {
 		box,
 		trWhitegram(
 			QString::fromUtf8(
-				"Домен Cloudflare Worker или полный хост. Несколько "
+				"Домен Cloudflare Worker с кодом для tg-ws-proxy или "
+				"свой домен-зеркало с адресами kws1–kws5. Несколько "
 				"адресов — через запятую. Whitegram попробует их "
 				"вместе с общими зеркалами."),
 			QString(
-				"Cloudflare Worker domain or full host. Separate "
+				"Domain of a Cloudflare Worker with the tg-ws-proxy code "
+				"or your own mirror with kws1–kws5 hosts. Separate "
 				"several entries with commas. Whitegram will try them "
 				"along with shared mirrors.")),
 		st::boxLabel));
@@ -4672,13 +4675,13 @@ void ShowBypassAboutBox(not_null<Ui::GenericBox*> box) {
 			QString::fromUtf8(
 				"Выкл — обычное соединение.\n"
 				"Авто — обход включается сам, если Telegram не "
-				"подключился примерно за 12 секунд.\n"
+				"подключился примерно за 8 секунд.\n"
 				"Всегда — обход включён сразу. Выбирайте, если Telegram "
 				"у вас не открывается постоянно."),
 			QString(
 				"Off — regular connection.\n"
 				"Auto — bypass turns on by itself if Telegram doesn't "
-				"connect in about 12 seconds.\n"
+				"connect in about 8 seconds.\n"
 				"Always — bypass is on from the start. Pick it if "
 				"Telegram never opens for you.")));
 
@@ -4804,6 +4807,44 @@ void AddTgWsProxyBlock(not_null<Ui::VerticalLayout*> layout) {
 		auto &settings = WhiteSettings::getInstance();
 		settings.setTgWsProxyEnabled(!settings.tgWsProxyEnabled());
 	});
+}
+
+void AddBypassStatus(not_null<Ui::VerticalLayout*> layout) {
+	using State = WhiteFeatures::ConnectionBypass::State;
+
+	layout->add(
+		object_ptr<Ui::FlatLabel>(
+			layout,
+			WhiteFeatures::ConnectionBypass::stateValue(
+			) | rpl::map([](State state) {
+				switch (state) {
+				case State::Direct:
+					return trWhitegram(
+						QString::fromUtf8("Сейчас: подключено без обхода."),
+						QString("Now: connected without bypass."));
+				case State::Searching:
+					return trWhitegram(
+						QString::fromUtf8("Сейчас: подключаюсь к Telegram…"),
+						QString::fromUtf8("Now: connecting to Telegram…"));
+				case State::Active:
+					return trWhitegram(
+						QString::fromUtf8("Сейчас: подключено через обход."),
+						QString("Now: connected through bypass."));
+				case State::Failed:
+					return trWhitegram(
+						QString::fromUtf8(
+							"Сейчас: подключиться не получается. Если другие "
+							"сайты открываются, попробуйте «Обход 2», свой "
+							"Worker, прокси или VPN."),
+						QString(
+							"Now: can't connect. If other websites open, try "
+							"Bypass 2, your own Worker, a proxy or a VPN."));
+				}
+				Unexpected("State in AddBypassStatus.");
+			}) | rpl::flatten_latest(),
+			st::boxLabel),
+		st::boxRowPadding);
+	Ui::AddSkip(layout);
 }
 
 void BuildWhitegramBypass(SectionBuilder &builder) {
@@ -4949,6 +4990,7 @@ void BuildWhitegramBypass(SectionBuilder &builder) {
 		}, slider->lifetime());
 
 		Ui::AddSkip(layout);
+		AddBypassStatus(layout);
 
 		layout->add(
 			object_ptr<Ui::FlatLabel>(
@@ -5032,21 +5074,27 @@ void BuildWhitegramBypass(SectionBuilder &builder) {
 				mirrorCard,
 				rpl::single(QString()),
 				st::whitegramBypassMirrorStatus));
-		WhiteSettings::getInstance().connectionBypassSecretValue(
-		) | rpl::on_next([=](const QString &secret) {
+		rpl::combine(
+			WhiteSettings::getInstance().connectionBypassSecretValue(),
+			WhiteFeatures::BypassHosts::ownMirrorWorkedValue()
+		) | rpl::on_next([=](const QString &secret, bool worked) {
 			const auto id = Lang::GetInstance().id();
 			const auto baseId = Lang::GetInstance().baseId();
 			const auto isRu = id.startsWith(u"ru"_q)
 				|| baseId.startsWith(u"ru"_q);
 			const auto configured = !secret.trimmed().isEmpty();
-			statusLabel->setText(configured
+			statusLabel->setText(!configured
 				? (isRu
-					? QString::fromUtf8("Статус: личный Worker подключён")
-					: QString("Status: custom Worker is active"))
-				: (isRu
 					? QString::fromUtf8("Статус: Worker не задан")
-					: QString("Status: no Worker configured")));
-			statusLabel->setTextColorOverride(configured
+					: QString("Status: no Worker configured"))
+				: worked
+				? (isRu
+					? QString::fromUtf8("Статус: личный Worker работает")
+					: QString("Status: custom Worker works"))
+				: (isRu
+					? QString::fromUtf8("Статус: Worker сохранён, не проверен")
+					: QString("Status: Worker saved, not tested")));
+			statusLabel->setTextColorOverride((configured && worked)
 				? st::windowActiveTextFg->c
 				: std::optional<QColor>());
 		}, statusLabel->lifetime());
@@ -6215,6 +6263,7 @@ void ShowConnectionBypassBox(not_null<Ui::GenericBox*> box) {
 	}, slider->lifetime());
 
 	Ui::AddSkip(content);
+	AddBypassStatus(content);
 
 	content->add(
 		object_ptr<Ui::FlatLabel>(
@@ -6298,21 +6347,27 @@ void ShowConnectionBypassBox(not_null<Ui::GenericBox*> box) {
 			mirrorCard,
 			rpl::single(QString()),
 			st::whitegramBypassMirrorStatus));
-	WhiteSettings::getInstance().connectionBypassSecretValue(
-	) | rpl::on_next([=](const QString &secret) {
+	rpl::combine(
+		WhiteSettings::getInstance().connectionBypassSecretValue(),
+		WhiteFeatures::BypassHosts::ownMirrorWorkedValue()
+	) | rpl::on_next([=](const QString &secret, bool worked) {
 		const auto id = Lang::GetInstance().id();
 		const auto baseId = Lang::GetInstance().baseId();
 		const auto isRu = id.startsWith(u"ru"_q)
 			|| baseId.startsWith(u"ru"_q);
 		const auto configured = !secret.trimmed().isEmpty();
-		statusLabel->setText(configured
+		statusLabel->setText(!configured
 			? (isRu
-				? QString::fromUtf8("Статус: личный Worker подключён")
-				: QString("Status: custom Worker is active"))
-			: (isRu
 				? QString::fromUtf8("Статус: Worker не задан")
-				: QString("Status: no Worker configured")));
-		statusLabel->setTextColorOverride(configured
+				: QString("Status: no Worker configured"))
+			: worked
+			? (isRu
+				? QString::fromUtf8("Статус: личный Worker работает")
+				: QString("Status: custom Worker works"))
+			: (isRu
+				? QString::fromUtf8("Статус: Worker сохранён, не проверен")
+				: QString("Status: Worker saved, not tested")));
+		statusLabel->setTextColorOverride((configured && worked)
 			? st::windowActiveTextFg->c
 			: std::optional<QColor>());
 	}, statusLabel->lifetime());

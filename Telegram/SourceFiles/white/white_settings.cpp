@@ -1934,7 +1934,11 @@ std::vector<QString> WhiteSettings::bypassServerMirrors() const {
 }
 
 void WhiteSettings::setBypassServerMirrors(const std::vector<QString> &mirrors) {
+	if (_bypassServerMirrors == mirrors) {
+		return;
+	}
 	_bypassServerMirrors = mirrors;
+	ScheduleBypassHostSave();
 }
 
 std::vector<QString> WhiteSettings::bypassServerMirrorHosts() const {
@@ -1943,7 +1947,11 @@ std::vector<QString> WhiteSettings::bypassServerMirrorHosts() const {
 
 void WhiteSettings::setBypassServerMirrorHosts(
 		const std::vector<QString> &hosts) {
+	if (_bypassServerMirrorHosts == hosts) {
+		return;
+	}
 	_bypassServerMirrorHosts = hosts;
+	ScheduleBypassHostSave();
 }
 
 void to_json(nlohmann::json &j, const WhiteSettings &s) {

@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/version.h"
 #include "mtproto/details/mtproto_abstract_socket.h"
 #include "mtproto/details/mtproto_bound_key_creator.h"
+#include "mtproto/details/mtproto_bypass_hosts.h"
 #include "mtproto/details/mtproto_dcenter.h"
 #include "mtproto/details/mtproto_dump_to_text.h"
 #include "mtproto/details/mtproto_rsa_public_key.h"
@@ -35,7 +36,7 @@ constexpr auto kIntSize = static_cast<int>(sizeof(mtpPrime));
 constexpr auto kWaitForBetterTimeout = crl::time(2000);
 constexpr auto kMinConnectedTimeout = crl::time(1000);
 constexpr auto kMaxConnectedTimeout = crl::time(8000);
-constexpr auto kMinWebSocketConnectedTimeout = crl::time(10000);
+constexpr auto kMinWebSocketConnectedTimeout = crl::time(20000);
 constexpr auto kMinReceiveTimeout = crl::time(4000);
 constexpr auto kMaxReceiveTimeout = crl::time(64000);
 constexpr auto kMarkConnectionOldTimeout = crl::time(192000);
@@ -240,6 +241,10 @@ void SessionPrivate::appendTestConnection(
 	});
 	connect(weak, &AbstractConnection::receivedSome, [=] {
 		onReceivedSome();
+		if (details::PreferWebSocket() && _connection.get() == weak) {
+			// Blocking often freezes a connection in the middle of a packet.
+			_waitForReceivedTimer.callOnce(_waitForReceived);
+		}
 	});
 	_firstSentAt = 0;
 	if (_oldConnection) {
@@ -1106,6 +1111,7 @@ void SessionPrivate::connectToServer(bool afterConfig) {
 			: !useHttp
 			? Variants::Http
 			: Variants::ProtocolCount;
+		const auto useWebSocket = useTcp && details::PreferWebSocket();
 		for (auto address = 0; address != Variants::AddressTypeCount; ++address) {
 			if (address == skipAddress) {
 				continue;
@@ -1115,11 +1121,15 @@ void SessionPrivate::connectToServer(bool afterConfig) {
 					continue;
 				}
 				for (const auto &endpoint : variants.data[address][protocol]) {
+					// One WebSocket is enough, it tries all the ways itself.
+					if (useWebSocket && !_testConnections.empty()) {
+						break;
+					}
 					appendTestConnection(
 						static_cast<Variants::Protocol>(protocol),
 						QString::fromStdString(endpoint.ip),
 						endpoint.port,
-						endpoint.secret);
+						(useWebSocket ? bytes::vector() : endpoint.secret));
 				}
 			}
 		}
@@ -1274,10 +1284,19 @@ void SessionPrivate::waitReceivedFailed() {
 	Expects(_options != nullptr);
 
 	DEBUG_LOG(("MTP Info: bad connection, _waitForReceived: %1ms").arg(_waitForReceived));
+	const auto bypass = details::PreferWebSocket();
 	if (_waitForReceived < kMaxReceiveTimeout) {
+		// A frozen bypass route is replaced, so the wait grows slower.
 		_waitForReceived = std::min(
-			_waitForReceived * 2,
+			bypass ? (_waitForReceived * 3 / 2) : (_waitForReceived * 2),
 			kMaxReceiveTimeout);
+	}
+	if (bypass) {
+		if (_connection) {
+			_connection->timedOut();
+		}
+	} else if (_options->proxy.type == ProxyData::Type::None) {
+		details::NotifyDirectStalled(_instance.get(), _shiftedDcId);
 	}
 	doDisconnect();
 	if (_retryTimer.isActive()) {

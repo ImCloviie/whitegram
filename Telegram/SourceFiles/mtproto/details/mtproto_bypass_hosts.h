@@ -10,35 +10,47 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/basic_types.h"
 #include "crl/crl_time.h"
 
-#include <vector>
+#include <QtCore/QString>
 
-class QString;
+#include <vector>
 
 namespace MTP::details {
 
 struct BypassHostRequest {
 	int dc = 2;
-	bool isMedia = false;
 	bool isTestDc = false;
 };
 
-using BypassHostsResolver = Fn<std::vector<QString>(BypassHostRequest)>;
-using BypassHostResultHandler = Fn<void(const QString &host, bool success)>;
+struct BypassHost {
+	QString host;
+	QString path; // Empty for the usual /apiws.
+	bool own = false; // Entered by the user, must not get to the log.
+};
+
+using BypassHostsResolver = Fn<std::vector<BypassHost>(BypassHostRequest)>;
+using BypassHostWorkedHandler = Fn<void(const QString &host, bool own)>;
 using BypassHostsExhaustedHandler = Fn<void()>;
+using DirectStalledHandler = Fn<void(
+	const void *instance,
+	int shiftedDcId)>;
 
 void SetBypassHostsResolver(BypassHostsResolver resolver);
-void SetBypassHostResultHandler(BypassHostResultHandler handler);
+void SetBypassHostWorkedHandler(BypassHostWorkedHandler handler);
 void SetBypassHostsExhaustedHandler(BypassHostsExhaustedHandler handler);
+void SetDirectStalledHandler(DirectStalledHandler handler);
 
-[[nodiscard]] std::vector<QString> ResolveBypassHosts(
+// The mirrors in the order they should be tried.
+[[nodiscard]] std::vector<BypassHost> ResolveBypassHosts(
 	BypassHostRequest request);
-void NotifyBypassHostResult(const QString &host, bool success);
+void NotifyBypassHostWorked(const QString &host, bool own);
 void NotifyBypassHostsExhausted();
+
+// A direct connection was established, but stopped answering.
+void NotifyDirectStalled(const void *instance, int shiftedDcId);
 
 void NotifyBypassConnected();
 [[nodiscard]] crl::time LastBypassConnectedAt();
 
-[[nodiscard]] std::vector<QString> DefaultBypassHosts(
-	BypassHostRequest request);
+[[nodiscard]] std::vector<QString> DefaultBypassMirrors();
 
 } // namespace MTP::details

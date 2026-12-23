@@ -8,7 +8,6 @@
 
 #include "white/white_settings.h"
 #include "white/features/connection_bypass/bypass_hosts.h"
-#include "base/random.h"
 #include "base/timer.h"
 #include "crl/crl.h"
 #include "core/application.h"
@@ -25,20 +24,46 @@
 #include "rpl/variable.h"
 
 #include <QtCore/QCoreApplication>
+#include <QtCore/QDateTime>
+#include <QtNetwork/QTcpSocket>
+
+#include <map>
 
 namespace WhiteFeatures::ConnectionBypass {
 namespace {
 
-constexpr auto kAutoWait = crl::time(12 * 1000);
-constexpr auto kRestartJitterMin = crl::time(1000);
-constexpr auto kRestartJitterMax = crl::time(5000);
-constexpr auto kWsRetryAfterFallback = crl::time(3 * 60 * 1000);
+constexpr auto kAutoWait = crl::time(8 * 1000);
+constexpr auto kWorkedRecently = crl::time(3 * 60 * 1000);
+constexpr auto kFallbackGrace = crl::time(6 * 1000);
+constexpr auto kFallbackGraceKnownBlocked = crl::time(60 * 1000);
+constexpr auto kFallbackTime = crl::time(8 * 1000);
+constexpr auto kFallbackFailedMemory = crl::time(10 * 60 * 1000);
+constexpr auto kDirectProbeTimeout = crl::time(3 * 1000);
+constexpr auto kDirectProbePort = 443;
+constexpr auto kDirectProofTime = crl::time(10 * 1000);
+constexpr auto kDirectBlockedTime = crl::time(24 * 60 * 60 * 1000);
+constexpr auto kDirectStallsWindow = crl::time(3 * 60 * 1000);
+constexpr auto kDirectStallsLimit = 3;
 constexpr auto kRestartDebounce = crl::time(500);
 constexpr auto kMinRestartInterval = crl::time(2000);
 constexpr auto kSwitchWindow = crl::time(10 * 1000);
 constexpr auto kSwitchLimit = 3;
 constexpr auto kSwitchCooldown = crl::time(8 * 1000);
 constexpr auto kStartupRestartDelay = crl::time(5000);
+
+// Kept among the bad hosts, so that the next launch knows it as well.
+const auto kDirectKey = u"direct"_q;
+
+[[nodiscard]] bool proxyEnabled() {
+	return Core::IsAppLaunched()
+		&& Core::App().settings().proxy().isEnabled();
+}
+
+[[nodiscard]] bool directBlocked() {
+	const auto until = WhiteSettings::getInstance().bypassBadHostUntil(
+		kDirectKey);
+	return !proxyEnabled() && until > QDateTime::currentMSecsSinceEpoch();
+}
 
 enum class RestartKind {
 	Startup,
@@ -120,7 +145,8 @@ public:
 	, _restartTimer([=] { onRestartTimer(); })
 	, _startupTimer([=] { tryApplyWhenReady(); })
 	, _cooldownTimer([=] { finishSwitchCooldown(); })
-	, _startupRestartTimer([=] { onStartupRestart(); }) {
+	, _startupRestartTimer([=] { onStartupRestart(); })
+	, _fallbackTimer([=] { onFallbackTimer(); }) {
 	}
 
 	[[nodiscard]] bool modeSwitchLocked() const {
@@ -129,6 +155,10 @@ public:
 
 	[[nodiscard]] rpl::producer<bool> modeSwitchLockedValue() const {
 		return _modeSwitchLocked.value();
+	}
+
+	[[nodiscard]] rpl::producer<State> stateValue() const {
+		return _state.value();
 	}
 
 	void registerUserSwitch() {
@@ -161,6 +191,14 @@ public:
 		MTP::details::SetBypassHostsExhaustedHandler([=] {
 			crl::on_main([=] {
 				handleBypassExhausted();
+				updateState();
+			});
+		});
+		MTP::details::SetDirectStalledHandler([=](
+				const void *instance,
+				int shiftedDcId) {
+			crl::on_main([=] {
+				handleDirectStalled(instance, shiftedDcId);
 			});
 		});
 
@@ -179,7 +217,17 @@ public:
 						scheduleRestart(RestartKind::Internal);
 					}
 				}
+				// A proxy that was just turned on has to get its chance first.
+				const auto proxy = proxyEnabled();
+				const auto turnedOn = proxy && !_proxyEnabled;
+				_proxyEnabled = proxy;
+				if (turnedOn && _autoTriggered) {
+					_autoTriggered = false;
+					syncBypassState();
+					scheduleRestart(RestartKind::Internal);
+				}
 				watchAuto();
+				updateState();
 			}, _lifetime);
 
 			Core::App().domain().accountsChanges(
@@ -211,7 +259,9 @@ public:
 		if (userInitiated) {
 			registerUserSwitch();
 			const auto mode = WhiteSettings::getInstance().connectionBypassMode();
-			if (mode == ConnectionBypassMode::Auto) {
+			if (mode == ConnectionBypassMode::Off) {
+				WhiteSettings::getInstance().clearBypassBadHost(kDirectKey);
+			} else if (mode == ConnectionBypassMode::Auto) {
 				_wsFallbackActive = false;
 				_autoTimer.cancel();
 				if (anyAccountConnected()) {
@@ -223,6 +273,7 @@ public:
 				}
 			}
 		}
+		_exhausted = false;
 		syncBypassState();
 		if (!forceRestart) {
 			return;
@@ -239,6 +290,8 @@ public:
 		_startupTimer.cancel();
 		_cooldownTimer.cancel();
 		_startupRestartTimer.cancel();
+		_fallbackTimer.cancel();
+		_directProbe = nullptr;
 		MTP::details::SetPreferWebSocket(false);
 	}
 
@@ -247,28 +300,14 @@ private:
 		if (!_started || Core::Quitting() || !Core::IsAppLaunched()) {
 			return;
 		}
-		if (!hasReadySession()) {
-			if (++_startupRestartAttempts < 5) {
-				_startupRestartTimer.callOnce(2000);
-			} else {
-				_startupRestartDone = true;
-			}
-			return;
-		}
 		_startupRestartDone = true;
-		requestRestartNow();
-	}
 
-	[[nodiscard]] bool hasReadySession() const {
-		if (!domainReady()) {
-			return false;
+		// Only a direct connection made too early has to be replaced.
+		if (MTP::details::PreferWebSocket()
+			&& anyAccountConnected()
+			&& !MTP::details::LastBypassConnectedAt()) {
+			requestRestartNow();
 		}
-		for (const auto &[index, account] : Core::App().domain().accounts()) {
-			if (account && account->sessionExists()) {
-				return true;
-			}
-		}
-		return false;
 	}
 
 	void scheduleStartupRestartIfNeeded() {
@@ -284,6 +323,71 @@ private:
 		}
 		_startupRestartTimer.callOnce(kStartupRestartDelay);
 	}
+
+	void updateState() {
+		if (!_started || Core::Quitting()) {
+			return;
+		}
+		const auto connected = anyAccountConnected();
+		const auto bypass = MTP::details::PreferWebSocket();
+		if (connected) {
+			_exhausted = false;
+		}
+		_state = connected
+			? (bypass ? State::Active : State::Direct)
+			: _exhausted
+			? State::Failed
+			: State::Searching;
+
+		const auto workedAt = MTP::details::LastBypassConnectedAt();
+		if (connected
+			&& bypass
+			&& _directTimedOutAt
+			&& workedAt > _directTimedOutAt) {
+			const auto since = std::exchange(_directTimedOutAt, 0);
+			// After a longer time it could be just a lost network.
+			if (workedAt - since < kDirectProofTime) {
+				WhiteSettings::getInstance().markBypassBadHost(
+					kDirectKey,
+					QDateTime::currentMSecsSinceEpoch() + kDirectBlockedTime);
+				LOG(("Bypass: direct connection is blocked, will skip it"));
+			}
+		}
+	}
+
+	void handleDirectStalled(const void *instance, int shiftedDcId) {
+		if (!_started
+			|| _autoTriggered
+			|| MTP::details::PreferWebSocket()
+			|| (WhiteSettings::getInstance().connectionBypassMode()
+				!= ConnectionBypassMode::Auto)) {
+			return;
+		}
+		// A lost network gives one stall for a session, blocking gives many.
+		const auto now = crl::now();
+		auto &stalls = _directStalls[{ instance, shiftedDcId }];
+		if (!stalls.count || now - stalls.since > kDirectStallsWindow) {
+			stalls = { .since = now };
+		}
+		if (++stalls.count < kDirectStallsLimit) {
+			return;
+		}
+		LOG(("Bypass: direct connection to dc %1 keeps freezing"
+			).arg(MTP::BareDcId(shiftedDcId)));
+		_directStalls.clear();
+		_directTimedOutAt = now;
+		triggerBypass();
+	}
+
+	void triggerBypass() {
+		_autoTimer.cancel();
+		_wsFallbackActive = false;
+		_autoTriggered = true;
+		[[maybe_unused]] const auto cleared = clearLegacyLocalProxy();
+		setPreferWebSocket(true);
+		scheduleRestart(RestartKind::Internal);
+	}
+
 	[[nodiscard]] bool inSwitchCooldown() const {
 		return crl::now() < _cooldownUntil;
 	}
@@ -325,6 +429,7 @@ private:
 		const auto mode = WhiteSettings::getInstance().connectionBypassMode();
 		[[maybe_unused]] const auto cleared = clearLegacyLocalProxy();
 		if (mode == ConnectionBypassMode::Off) {
+			_directTimedOutAt = 0;
 			_autoTriggered = false;
 			_wsFallbackActive = false;
 			_autoTimer.cancel();
@@ -333,12 +438,16 @@ private:
 			return;
 		}
 		if (mode == ConnectionBypassMode::Always) {
+			_directTimedOutAt = 0;
 			_autoTriggered = false;
 			_wsFallbackActive = false;
 			_autoTimer.cancel();
 			_notConnectedSince = 0;
 			setPreferWebSocket(true);
 			return;
+		}
+		if (!_wsFallbackActive && directBlocked()) {
+			_autoTriggered = true;
 		}
 		if (_autoTriggered && !_wsFallbackActive) {
 			setPreferWebSocket(true);
@@ -361,6 +470,7 @@ private:
 		MTP::details::SetPreferWebSocket(enabled);
 		LOG(("Bypass: WebSocket %1").arg(
 			enabled ? "enabled" : "disabled"));
+		updateState();
 	}
 
 	void scheduleRestart(RestartKind kind, bool immediate = false) {
@@ -386,10 +496,6 @@ private:
 		}
 		if (!_wantImmediateRestart || kind == RestartKind::Internal) {
 			delay = std::max(delay, kRestartDebounce);
-			const auto span = int(kRestartJitterMax - kRestartJitterMin);
-			delay = std::max(
-				delay,
-				kRestartJitterMin + crl::time(base::RandomIndex(span)));
 		} else if (delay == 0) {
 			_restartTimer.cancel();
 			onRestartTimer();
@@ -403,33 +509,115 @@ private:
 			return;
 		}
 		for (const auto &[index, account] : Core::App().domain().accounts()) {
-			if (!account || !account->sessionExists()) {
-				continue;
+			// An account without a session is the login screen.
+			if (account) {
+				account->mtp().restart();
 			}
-			account->mtp().restart();
 		}
 	}
 
 	void handleBypassExhausted() {
-		const auto mode = WhiteSettings::getInstance().connectionBypassMode();
-		if (mode != ConnectionBypassMode::Auto
-			|| !MTP::details::PreferWebSocket()
-			|| _wsFallbackActive) {
+		_exhausted = true;
+		if (_fallbackTimer.isActive() || !canFallbackToDirect()) {
 			return;
 		}
-		// WHY: one DC without a working mirror must not switch the whole
-		// app to blocked TCP while the tunnel works for the other ones.
+		// Another connection can be about to find a working route.
+		const auto failedRecently = _fallbackAt
+			&& (crl::now() - _fallbackAt < kFallbackFailedMemory);
+		_fallbackTimer.callOnce((failedRecently || directBlocked())
+			? kFallbackGraceKnownBlocked
+			: kFallbackGrace);
+	}
+
+	void onFallbackTimer() {
+		if (_directProbe) {
+			finishDirectProbe(false);
+		} else if (Core::Quitting() || !canFallbackToDirect()) {
+			return;
+		} else if (proxyEnabled()) {
+			fallbackToDirect();
+		} else {
+			startDirectProbe();
+		}
+	}
+
+	// Leaving the bypass for a silent address would only lose time.
+	void startDirectProbe() {
+		const auto &domain = Core::App().domain();
+		_directProbe = std::make_unique<QTcpSocket>();
+		const auto raw = _directProbe.get();
+		connect(raw, &QTcpSocket::connected, this, [=] {
+			finishDirectProbe(true);
+		});
+		connect(raw, &QTcpSocket::errorOccurred, this, [=] {
+			finishDirectProbe(false);
+		});
+		_fallbackTimer.callOnce(kDirectProbeTimeout);
+		raw->connectToHost(
+			BypassHosts::directAddress(domain.active().mtp().mainDcId()),
+			kDirectProbePort);
+	}
+
+	void finishDirectProbe(bool reachable) {
+		if (!_directProbe) {
+			return;
+		}
+		_fallbackTimer.cancel();
+		_directProbe->disconnect(this);
+		_directProbe.release()->deleteLater();
+		if (reachable) {
+			fallbackToDirect();
+		}
+	}
+
+	[[nodiscard]] bool canFallbackToDirect() const {
+		const auto mode = WhiteSettings::getInstance().connectionBypassMode();
 		const auto lastOk = MTP::details::LastBypassConnectedAt();
-		if (anyAccountConnected()
-			|| (lastOk && crl::now() - lastOk < kWsRetryAfterFallback)) {
-			LOG(("Bypass: WS hosts failed for one connection, keeping WS"));
+		return (mode == ConnectionBypassMode::Auto)
+			&& domainReady()
+			&& MTP::details::PreferWebSocket()
+			&& !_wsFallbackActive
+			&& !anyAccountConnected()
+			&& (!lastOk || crl::now() - lastOk >= kWorkedRecently);
+	}
+
+	void fallbackToDirect() {
+		if (Core::Quitting() || !canFallbackToDirect()) {
 			return;
 		}
 		LOG(("Bypass: all WS hosts failed, falling back to TCP"));
 		_wsFallbackActive = true;
-		_wsRetryAfter = crl::now() + kWsRetryAfterFallback;
+		_fallbackAt = crl::now();
+		_wsRetryAfter = _fallbackAt + kFallbackTime;
 		setPreferWebSocket(false);
-		scheduleRestart(RestartKind::Internal);
+		requestRestartNow();
+		watchAuto();
+	}
+
+	void watchFallback() {
+		const auto workedAfter = (MTP::details::LastBypassConnectedAt()
+			>= _fallbackAt);
+		if (anyAccountConnected() && !workedAfter) {
+			LOG(("Bypass: direct connection works again"));
+			_wsFallbackActive = false;
+			_autoTriggered = false;
+			_notConnectedSince = 0;
+			_directTimedOutAt = 0;
+			_autoTimer.cancel();
+			WhiteSettings::getInstance().clearBypassBadHost(kDirectKey);
+			return;
+		} else if (workedAfter || crl::now() >= _wsRetryAfter) {
+			LOG(("Bypass: retrying WebSocket after TCP fallback"));
+			_wsFallbackActive = false;
+			_autoTriggered = true;
+			setPreferWebSocket(true);
+			if (!workedAfter) {
+				scheduleRestart(RestartKind::Internal);
+			}
+		}
+		if (!_autoTimer.isActive()) {
+			_autoTimer.callEach(1000);
+		}
 	}
 
 	void watchAuto() {
@@ -441,16 +629,7 @@ private:
 			return;
 		}
 		if (_wsFallbackActive) {
-			if (crl::now() >= _wsRetryAfter && !anyAccountConnected()) {
-				LOG(("Bypass: retrying WebSocket after TCP fallback"));
-				_wsFallbackActive = false;
-				_autoTriggered = true;
-				setPreferWebSocket(true);
-				scheduleRestart(RestartKind::Internal);
-			}
-			if (!_autoTimer.isActive()) {
-				_autoTimer.callEach(1000);
-			}
+			watchFallback();
 			return;
 		}
 		if (_autoTriggered || MTP::details::PreferWebSocket()) {
@@ -505,22 +684,27 @@ private:
 		if (crl::now() - _notConnectedSince < kAutoWait) {
 			return;
 		}
-		_autoTimer.cancel();
-		_autoTriggered = true;
-		[[maybe_unused]] const auto cleared = clearLegacyLocalProxy();
-		setPreferWebSocket(true);
-		scheduleRestart(RestartKind::Internal);
+		_directTimedOutAt = proxyEnabled() ? 0 : crl::now();
+		triggerBypass();
 	}
+
+	struct DirectStalls {
+		crl::time since = 0;
+		int count = 0;
+	};
 
 	bool _started = false;
 	bool _autoTriggered = false;
 	bool _wsFallbackActive = false;
 	bool _wantImmediateRestart = false;
 	bool _startupRestartDone = false;
-	int _startupRestartAttempts = 0;
+	bool _exhausted = false;
+	bool _proxyEnabled = false;
 	int _switchCount = 0;
 	crl::time _notConnectedSince = 0;
 	crl::time _wsRetryAfter = 0;
+	crl::time _fallbackAt = 0;
+	crl::time _directTimedOutAt = 0;
 	crl::time _lastRestartAt = 0;
 	crl::time _cooldownUntil = 0;
 	crl::time _switchWindowStart = 0;
@@ -529,7 +713,11 @@ private:
 	base::Timer _startupTimer;
 	base::Timer _cooldownTimer;
 	base::Timer _startupRestartTimer;
+	base::Timer _fallbackTimer;
+	std::unique_ptr<QTcpSocket> _directProbe;
+	std::map<std::pair<const void*, int>, DirectStalls> _directStalls;
 	rpl::variable<bool> _modeSwitchLocked = false;
+	rpl::variable<State> _state = State::Searching;
 	rpl::lifetime _lifetime;
 };
 
@@ -558,6 +746,10 @@ bool modeSwitchLocked() {
 
 rpl::producer<bool> modeSwitchLockedValue() {
 	return Instance().modeSwitchLockedValue();
+}
+
+rpl::producer<State> stateValue() {
+	return Instance().stateValue();
 }
 
 } // namespace AyuFeatures::ConnectionBypass

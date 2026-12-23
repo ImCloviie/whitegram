@@ -4,6 +4,7 @@
 
 class QPainter;
 class QRect;
+class QRectF;
 class QWidget;
 
 namespace WhiteFeatures::GlassEffect {
@@ -29,7 +30,11 @@ void RegisterSidePanel(QWidget *panel);
 void PaintPopupBackdrop(QPainter &p, QWidget *popup, QRect area, int radius);
 
 // Live blurred content under a widget that stays over the chat (music island).
-void PaintSpotBackdrop(QPainter &p, QWidget *widget, QRect area, int radius);
+void PaintSpotBackdrop(
+	QPainter &p,
+	QWidget *widget,
+	const QRectF &area,
+	double radius);
 
 // Stops the live snapshot once the widget no longer paints glass.
 void DropSpotBackdrop(QWidget *widget);

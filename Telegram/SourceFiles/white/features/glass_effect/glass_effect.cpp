@@ -613,15 +613,16 @@ public:
 		}
 	}
 
-	void paint(QPainter &p, QRect area, int radius) {
+	void paint(QPainter &p, const QRectF &shape, double radius) {
 		const auto host = _host.data();
 		if (!host || (_blurred.isNull() && !_tintAlpha)) {
 			return;
 		}
+		const auto area = shape.toAlignedRect();
 		const auto origin = _layer->mapTo(host, QPoint());
 		p.save();
 		auto path = QPainterPath();
-		path.addRoundedRect(QRectF(area), radius, radius);
+		path.addRoundedRect(shape, radius, radius);
 		p.setClipPath(path, Qt::IntersectClip);
 		// WHY: a translucent snapshot must replace the sharp text, not cover it.
 		p.setCompositionMode(QPainter::CompositionMode_Source);
@@ -864,7 +865,11 @@ void PaintPopupBackdrop(
 	backdrop->paint(p, area, radius);
 }
 
-void PaintSpotBackdrop(QPainter &p, QWidget *widget, QRect area, int radius) {
+void PaintSpotBackdrop(
+		QPainter &p,
+		QWidget *widget,
+		const QRectF &area,
+		double radius) {
 	if (!widget || !widget->parentWidget()) {
 		return;
 	}

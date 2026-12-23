@@ -13,6 +13,7 @@
 #include "ui/effects/animations.h"
 #include "ui/rp_widget.h"
 #include "ui/text/text.h"
+#include "base/timer.h"
 #include "base/unique_qptr.h"
 #include <QPointer>
 #include <QTimer>
@@ -121,6 +122,26 @@ private:
 		float64 radius = 0.;
 	};
 
+	static constexpr auto kOpeningRows = 4;
+
+	// How far the parts are open: 0 is the pill, 1 the card, more is the swing of a spring.
+	struct Opening {
+		explicit Opening(float64 all) : width(all), height(all), content(all) {
+			rows.fill(all);
+		}
+
+		float64 width = 0.;
+		float64 height = 0.;
+		float64 content = 0.; // the cover and the texts
+		std::array<float64, kOpeningRows> rows; // controls, volume, seek bar, lyrics
+	};
+
+	struct Spring {
+		float64 value = 0.;
+		float64 speed = 0.;
+		float64 target = 0.;
+	};
+
 	void setupPlayer();
 	void setupSettings();
 
@@ -138,15 +159,28 @@ private:
 
 	[[nodiscard]] float64 expandProgress() const;
 	[[nodiscard]] float64 shownProgress() const;
-	[[nodiscard]] QSize islandSize(float64 expand) const;
-	[[nodiscard]] Layout computeLayout(float64 expand) const;
+	[[nodiscard]] Opening opening() const;
+	[[nodiscard]] bool stepOpening(crl::time now);
+	void resetOpening();
+	void previewOpening();
+	[[nodiscard]] QSizeF islandSize(
+		const Opening &opening,
+		float64 lyricsBox) const;
+	// Inside of the place, in screen pixels.
+	[[nodiscard]] QRectF islandRect(
+		const Opening &opening,
+		float64 lyricsBox) const;
+	[[nodiscard]] Layout computeLayout(const Opening &opening) const;
 	[[nodiscard]] Part partAt(QPoint point) const;
-	[[nodiscard]] QPoint freeTopLeft(QSize outer) const;
-	void saveFreePosition(QPoint topLeft, const QRect &area);
+	[[nodiscard]] QPointF savedAnchor(QSize place) const;
+	void saveAnchor(QPointF anchor, QSize place);
+	// Keeps the grabbed point of the island at the given point of the place.
+	[[nodiscard]] QPointF draggedAnchor(QPoint point, QSize place) const;
+	void dragTo(QPoint global);
 	// The place the island lives in: the main widget, or a screen when it is over all windows.
 	[[nodiscard]] QRect area() const;
 	void applyOnTop();
-	void dropOverWindows(QPoint topLeft, QPoint cursor);
+	void dropOverWindows(QPoint cursor);
 	[[nodiscard]] float64 displayedProgress() const;
 	[[nodiscard]] float64 seekProgressFor(QPoint point) const;
 	[[nodiscard]] bool fitsInParent() const;
@@ -208,6 +242,8 @@ private:
 	const not_null<Window::SessionController*> _controller;
 	const QPointer<QWidget> _home;
 	QRect _placedIn;
+	// The island's place along the free space: 0 at the left or top edge, 1 at the other one.
+	QPointF _anchor;
 	const std::unique_ptr<Media::View::PlaybackProgress> _playback;
 
 	AudioMsgId _songId;
@@ -242,7 +278,13 @@ private:
 	rpl::lifetime _coverLifetime;
 
 	Ui::Animations::Simple _shownAnimation;
-	Ui::Animations::Simple _expandAnimation;
+	Ui::Animations::Basic _expandAnimation;
+	std::array<Spring, 3 + kOpeningRows> _springs; // in the order of Opening
+	float64 _openingTime = 0.;
+	crl::time _openingStepped = 0;
+	bool _openingMoves = false;
+	int _openingStyle = 0;
+	base::Timer _openingPreview;
 	Ui::Animations::Basic _liveAnimation;
 	crl::time _liveUpdatedAt = 0;
 	QTimer _hoverPoll;
@@ -260,11 +302,10 @@ private:
 	Part _pressedPart = Part::None;
 	bool _down = false;
 	bool _mouseGrabbed = false;
-	QPoint _downPoint;
 	QPoint _downGlobalPoint;
-	QPoint _lastMousePos;
-	QPoint _dragStartPosition;
 	bool _drag = false;
+	QPoint _dragPoint;
+	QPointF _grab; // the pressed point, in shares of the island's size
 	bool _keepExpandedAfterSeek = false;
 
 	White::Ui::Lyrics::Data _lyrics;

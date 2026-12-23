@@ -338,6 +338,10 @@ void Widget::setShowItemCallback(
 	_showItemCallback = std::move(callback);
 }
 
+void Widget::setSongReplacedCallback(Fn<bool()> callback) {
+	_songReplacedCallback = std::move(callback);
+}
+
 void Widget::stopAndClose() {
 	_voiceIsActive = false;
 	if (_type == AudioMsgId::Type::Voice) {
@@ -686,6 +690,13 @@ void Widget::updateControlsVisibility() {
 }
 
 void Widget::setType(AudioMsgId::Type type) {
+	if ((_type == AudioMsgId::Type::Voice)
+		&& (type == AudioMsgId::Type::Song)
+		&& _songReplacedCallback
+		&& _songReplacedCallback()) {
+		// The bar hides after the voice message, it must not flash the song.
+		return;
+	}
 	if (_type != type) {
 		_type = type;
 		_typeChanges.fire_copy(type);

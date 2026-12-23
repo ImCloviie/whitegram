@@ -39,6 +39,19 @@ struct State {
 
 } // namespace
 
+std::vector<QString> IslandOpeningNames(bool ru) {
+	const auto name = [&](const char *russian, const char *english) {
+		return QString::fromUtf8(ru ? russian : english);
+	};
+	return {
+		name("Пружина", "Spring"),
+		name("Плавная", "Smooth"),
+		name("Шторка", "Curtain"),
+		name("Каскад", "Cascade"),
+		name("Желе", "Jelly"),
+	};
+}
+
 const KaraokeStyle &Style() {
 	auto &data = Data();
 	if (data.preview) {

@@ -395,6 +395,19 @@ MainWidget::MainWidget(
 		_musicIsland->shownChanges() | rpl::to_empty
 	) | rpl::on_next(refreshTopBarPlayer, lifetime());
 
+	// A voice message brings the bar back, the song it interrupted has its own island.
+	rpl::merge(
+		Media::Player::instance()->tracksFinished(
+		) | rpl::filter([](AudioMsgId::Type type) {
+			return (type == AudioMsgId::Type::Voice);
+		}) | rpl::to_empty,
+		Media::Player::instance()->stops(AudioMsgId::Type::Voice)
+	) | rpl::filter([] {
+		const auto state = Media::Player::instance()->getState(
+			AudioMsgId::Type::Song);
+		return state.id && !Media::Player::IsStoppedOrStopping(state.state);
+	}) | rpl::on_next(refreshTopBarPlayer, lifetime());
+
 	refreshTopBarPlayer();
 
 	_controller->chatsForceDisplayWideChanges(
@@ -1045,6 +1058,10 @@ void MainWidget::createPlayer() {
 			}
 			_controller->showMessage(item);
 		});
+		_player->entity()->setSongReplacedCallback([=] {
+			return _musicIsland
+				&& _musicIsland->replacesTopBar(AudioMsgId::Type::Song);
+		});
 
 		_player->entity()->togglePlaylistRequests(
 		) | rpl::on_next([=](bool shown) {
@@ -1070,6 +1087,7 @@ void MainWidget::createPlayer() {
 		}
 	}
 	if (_player && !_player->toggled()) {
+		_player->entity()->checkForTypeChange();
 		if (!_showAnimation) {
 			_player->show(anim::type::normal);
 			_playerHeight = _contentScrollAddToY = _player->contentHeight();

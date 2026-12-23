@@ -103,6 +103,9 @@ struct KaraokeEffectLook {
 	return result;
 }
 
+inline constexpr auto kIslandOpenings = 5;
+[[nodiscard]] std::vector<QString> IslandOpeningNames(bool ru);
+
 // Look of the karaoke screen and of the music island, kept as one settings value.
 struct KaraokeStyle {
 	// 0 cover and lyrics mood, 1 cover only, 2 lyrics mood only, 3 own colour, 4 a white screen.
@@ -147,6 +150,8 @@ struct KaraokeStyle {
 	bool islandGlass = false;
 	// Percent of the cover colour over the island glass.
 	int islandGlassTint = 45;
+	// How the island opens, an index in IslandOpeningNames().
+	int islandOpening = 0;
 	// The island as its own window over all applications, and the screen it was dropped on.
 	bool islandOnTop = false;
 	QString islandScreen;

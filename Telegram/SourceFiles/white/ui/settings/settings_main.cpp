@@ -3481,6 +3481,13 @@ const auto kWhitegramProfileBackgroundMeta = BuildHelper({
 	};
 }
 
+[[nodiscard]] std::vector<QString> MusicIslandOpeningOptions() {
+	const auto id = Lang::GetInstance().id();
+	const auto baseId = Lang::GetInstance().baseId();
+	return ::Whitegram::Music::IslandOpeningNames(
+		id.startsWith(u"ru"_q) || baseId.startsWith(u"ru"_q));
+}
+
 [[nodiscard]] std::vector<QString> MusicIslandCornerOptions() {
 	const auto id = Lang::GetInstance().id();
 	const auto baseId = Lang::GetInstance().baseId();
@@ -4073,8 +4080,8 @@ const auto kWhitegramMusicIslandLookMeta = BuildHelper({
 	white.addSettingToggle({
 		.id = u"whitegram/musicIslandLocked"_q,
 		.title = trWhitegram(
-			QString::fromUtf8("Запретить перетаскивание"),
-			QString("Disable dragging")),
+			QString::fromUtf8("Закрепить островок на месте"),
+			QString("Lock the island in place")),
 		.getter = &WhiteSettings::musicIslandLocked,
 		.setter = &WhiteSettings::setMusicIslandLocked,
 		.icon = { &st::menuIconLock },
@@ -4525,6 +4532,30 @@ const auto kWhitegramMusicIslandMeta = BuildHelper({
 				u"expand"_q,
 				QString::fromUtf8("наведение"),
 				QString::fromUtf8("клик"),
+				QString::fromUtf8("раскрытие"),
+			},
+		});
+		white.addChooseButton({
+			.id = u"whitegram/karaoke/islandOpening"_q,
+			.title = trWhitegram(
+				QString::fromUtf8("Анимация раскрытия"),
+				QString("Opening animation")),
+			.boxTitle = trWhitegram(
+				QString::fromUtf8("Анимация раскрытия островка"),
+				QString("Island opening animation")),
+			.initialSelection = ::Whitegram::Music::Style().islandOpening,
+			.options = MusicIslandOpeningOptions(),
+			.setter = [](int index) {
+				::Whitegram::Music::UpdateStyle([&](auto &style) {
+					style.islandOpening = index;
+				});
+			},
+			.icon = { &st::menuIconExperimental },
+			.keywords = {
+				u"animation"_q,
+				u"spring"_q,
+				QString::fromUtf8("анимация"),
+				QString::fromUtf8("пружина"),
 				QString::fromUtf8("раскрытие"),
 			},
 		});

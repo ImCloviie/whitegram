@@ -59,6 +59,8 @@
 #include "ui/toast/toast.h"
 #include "ui/ui_utility.h"
 #include "ui/widgets/menu/menu_action.h"
+#include "ui/widgets/menu/menu_add_action_callback.h"
+#include "ui/widgets/menu/menu_add_action_callback_factory.h"
 #include "ui/widgets/menu/menu_common.h"
 #include "ui/widgets/popup_menu.h"
 #include "window/window_controller.h"
@@ -77,7 +79,11 @@ namespace WhiteUi {
 namespace {
 
 constexpr auto kShowDuration = crl::time(320);
-constexpr auto kExpandDuration = crl::time(280);
+constexpr auto kLyricsBoxDuration = crl::time(280);
+// A frame that took longer slows the opening down instead of making it jump.
+constexpr auto kLongestOpeningStep = crl::time(32);
+constexpr auto kOpeningPreview = crl::time(1800);
+constexpr auto kOpeningSwing = 1.25;
 constexpr auto kTrackDuration = crl::time(420);
 constexpr auto kLineDuration = crl::time(420);
 constexpr auto kCoverDuration = crl::time(520);
@@ -92,6 +98,77 @@ constexpr auto kMarqueeHold = crl::time(1400);
 constexpr auto kMarqueeSpeed = 40; // pixels per second
 // A drag has to end this far outside of Telegram to take the island out.
 constexpr auto kTakeOutDistance = 40;
+
+struct SpringLook {
+	float64 response = 0.; // seconds of one swing
+	float64 damping = 1.; // 1 stops at the mark, less goes over it and returns
+	float64 delay = 0.; // seconds
+};
+
+// Width, height, cover with texts, then the rows: controls, volume, seek bar, lyrics.
+struct OpeningLook {
+	std::array<SpringLook, 7> open;
+	std::array<SpringLook, 7> close;
+	float64 rise = 0.; // a row starts this far below its place
+};
+
+constexpr auto kOpeningLooks = std::array<OpeningLook, Whitegram::Music::kIslandOpenings>{ {
+	{ // Spring.
+		{ { { .42, .7 }, { .46, .7, .02 }, { .42, .78 }, { .34, 1., .07 }, { .34, 1., .11 }, { .34, 1., .15 }, { .34, 1., .19 } } },
+		{ { { .36, .92 }, { .34, .92 }, { .34, 1. }, { .15, 1. }, { .15, 1. }, { .15, 1. }, { .15, 1. } } },
+		8.,
+	},
+	{ // Smooth.
+		{ { { .5, 1. }, { .5, 1. }, { .5, 1. }, { .42, 1., .13 }, { .42, 1., .15 }, { .42, 1., .17 }, { .42, 1., .19 } } },
+		{ { { .42, 1. }, { .42, 1. }, { .42, 1. }, { .2, 1. }, { .2, 1. }, { .2, 1. }, { .2, 1. } } },
+		0.,
+	},
+	{ // Curtain: the width, then the height.
+		{ { { .32, .84 }, { .44, .8, .13 }, { .42, .86, .13 }, { .32, 1., .23 }, { .32, 1., .26 }, { .32, 1., .29 }, { .32, 1., .32 } } },
+		{ { { .34, .92, .12 }, { .32, .96 }, { .3, 1. }, { .14, 1. }, { .14, 1. }, { .14, 1. }, { .14, 1. } } },
+		0.,
+	},
+	{ // Cascade.
+		{ { { .38, .88 }, { .4, .88 }, { .38, .9 }, { .4, .76, .1 }, { .4, .76, .16 }, { .4, .76, .22 }, { .4, .76, .28 } } },
+		{ { { .34, .95, .06 }, { .34, .95, .06 }, { .34, 1., .06 }, { .16, 1., .06 }, { .16, 1., .04 }, { .16, 1., .02 }, { .16, 1. } } },
+		26.,
+	},
+	{ // Jelly: the width swings against the height.
+		{ { { .46, .48 }, { .42, .56, .06 }, { .46, .62, .02 }, { .36, 1., .08 }, { .36, 1., .11 }, { .36, 1., .14 }, { .36, 1., .17 } } },
+		{ { { .4, .74 }, { .34, .82 }, { .36, .9 }, { .15, 1. }, { .15, 1. }, { .15, 1. }, { .15, 1. } } },
+		8.,
+	},
+} };
+
+// The exact motion of a damped spring, so the result does not depend on the frame rate.
+void MoveSpring(
+		float64 &value,
+		float64 &speed,
+		float64 target,
+		const SpringLook &look,
+		float64 seconds) {
+	const auto pace = 2. * M_PI / look.response;
+	const auto fall = look.damping * pace;
+	const auto decay = std::exp(-fall * seconds);
+	const auto shift = value - target;
+	if (look.damping < 1.) {
+		const auto swing = pace * std::sqrt(1. - look.damping * look.damping);
+		const auto cos = std::cos(swing * seconds);
+		const auto sin = std::sin(swing * seconds);
+		value = target
+			+ decay * (shift * cos + (speed + fall * shift) / swing * sin);
+		speed = decay
+			* (speed * cos - (fall * speed + pace * pace * shift) / swing * sin);
+	} else {
+		const auto push = speed + pace * shift;
+		value = target + decay * (shift + push * seconds);
+		speed = decay * (speed - push * pace * seconds);
+	}
+	if (std::abs(value - target) < 0.0005 && std::abs(speed) < 0.01) {
+		value = target;
+		speed = 0.;
+	}
+}
 
 // WHY: every window has its own island, only one of them may float over all applications.
 QPointer<MusicIsland> OnTopIsland;
@@ -151,11 +228,6 @@ QPointer<MusicIsland> OnTopIsland;
 	return QSize(
 		int(std::ceil(size.width() * scale)),
 		int(std::ceil(size.height() * scale)));
-}
-
-[[nodiscard]] QSize CollapsedOuterSize() {
-	const auto shadow = int(st::musicIslandShadow);
-	return ScaledSize(CollapsedSize() + QSize(2 * shadow, 2 * shadow));
 }
 
 [[nodiscard]] QColor AdjustLightness(QColor color, float64 factor) {
@@ -317,12 +389,6 @@ void PaintNoCover(QPainter &p, const QRectF &rect, const QColor &color) {
 		QRectF(QPointF(), QSizeF(cache.pixmap.size())));
 }
 
-[[nodiscard]] int PercentNominal(int pixel, int usable) {
-	return (usable <= 0)
-		? 500
-		: std::clamp(int(base::SafeRound(1000. * pixel / usable)), 0, 1000);
-}
-
 // WHY: a windowed karaoke hides the island only while Telegram is behind.
 [[nodiscard]] bool KaraokeCovers(
 		const LyricsWindow *lyrics,
@@ -330,24 +396,6 @@ void PaintNoCover(QPainter &p, const QRectF &rect, const QColor &color) {
 	return lyrics
 		&& lyrics->shown()
 		&& (!lyrics->isWindow() || !island->window()->isActiveWindow());
-}
-
-[[nodiscard]] QPoint ClampedTopLeft(
-		QPoint topLeft,
-		QSize outer,
-		const QRect &area) {
-	const auto margin = std::max(0, int(st::musicIslandShadow / 2));
-	const auto left = area.x() + margin;
-	const auto top = area.y() + margin;
-	return QPoint(
-		std::clamp(
-			topLeft.x(),
-			left,
-			std::max(left, area.x() + area.width() - outer.width() - margin)),
-		std::clamp(
-			topLeft.y(),
-			top,
-			std::max(top, area.y() + area.height() - outer.height() - margin)));
 }
 
 [[nodiscard]] QScreen *ScreenAt(QPoint global) {
@@ -382,6 +430,17 @@ MusicIsland::MusicIsland(
 		return _shown
 			&& (_playing || _expanded || _expandAnimation.animating());
 	});
+	_expandAnimation.init([=](crl::time now) {
+		_openingMoves = stepOpening(now);
+		if (_drag) {
+			dragTo(_dragPoint);
+		} else {
+			updatePosition();
+		}
+		return _openingMoves;
+	});
+	_openingStyle = Whitegram::Music::Style().islandOpening;
+	_openingPreview.setCallback([=] { updateExpanded(); });
 	_playback->setValueChangedCallback([=](float64, float64) {
 		update();
 	});
@@ -528,6 +587,10 @@ void MusicIsland::setupSettings() {
 			updatePosition();
 		}
 		checkVisibility();
+		const auto opening = Whitegram::Music::Style().islandOpening;
+		if (std::exchange(_openingStyle, opening) != opening) {
+			previewOpening();
+		}
 		update();
 	}, lifetime());
 
@@ -777,8 +840,8 @@ void MusicIsland::toggleShown(bool shown) {
 	if (shown) {
 		_forceExpanded = false;
 		_hovered = false;
-		_expanded = false;
-		_expandAnimation.stop();
+		_openingPreview.cancel();
+		resetOpening();
 		_marqueeStart = crl::now();
 		updatePosition();
 		show();
@@ -812,7 +875,11 @@ void MusicIsland::toggleShown(bool shown) {
 }
 
 bool MusicIsland::desiredExpanded() const {
-	if (_seeking || _volumeDragging || _keepExpandedAfterSeek || _menu) {
+	if (_seeking
+		|| _volumeDragging
+		|| _keepExpandedAfterSeek
+		|| _menu
+		|| _openingPreview.isActive()) {
 		return true;
 	}
 	const auto mode = WhiteSettings::getInstance().musicIslandExpandMode();
@@ -831,41 +898,50 @@ void MusicIsland::updateExpanded() {
 	if (_expanded == expand) {
 		return;
 	}
-	const auto from = expandProgress();
 	_expanded = expand;
 	_marqueeStart = crl::now();
-	_expandAnimation.start([=] {
-		updatePosition();
-	}, from, expand ? 1. : 0., kExpandDuration, anim::easeOutCubic);
+	if (anim::Disabled()) {
+		const auto value = expand ? 1. : 0.;
+		_springs.fill({ .value = value, .target = value });
+	}
+	_openingTime = 0.;
+	_openingStepped = crl::now();
+	_openingMoves = true;
+	_expandAnimation.start();
 	updatePosition();
 	checkLiveAnimation();
 }
 
 void MusicIsland::updatePosition() {
 	refreshLyricsBox();
-	const auto inner = islandSize(expandProgress());
-	const auto shadow = st::musicIslandShadow;
-	const auto outer = ScaledSize(QSize(
-		inner.width() + 2 * shadow,
-		inner.height() + 2 * shadow));
-	if (_drag) {
-		// WHY: the drag owns the position, the size still follows expansion.
-		resize(outer);
-		update();
-		return;
+	if (!_drag) {
+		_placedIn = area();
+		_anchor = savedAnchor(_placedIn.size());
 	}
-	_placedIn = area();
-	// Keep the whole island (including its shadow padding) inside the
-	// window when it grows from a free position near an edge.
-	setGeometry(QRect(
-		ClampedTopLeft(freeTopLeft(outer), outer, _placedIn),
-		outer));
-
-	// Hover is updated from the OS pointer via pollHover() and the native
-	// enter/move/leave handlers, never by re-reading QCursor during this
-	// geometry change. This keeps expansion smooth near every window edge
-	// without flapping.
-
+	const auto box = _lyricsBox ? 1. : 0.;
+	const auto moves = _openingMoves || (lyricsBoxProgress() != box);
+	auto outer = islandRect(opening(), lyricsBoxProgress());
+	if (!_drag && (isWindow() || moves)) {
+		// WHY: a widget that moves and resizes on every frame trembles, so the island moves inside of a still one.
+		outer = outer.united(
+			islandRect(Opening(0.), 0.)
+		).united(
+			islandRect(Opening(kOpeningSwing), moves ? 1. : box)
+		).united(
+			islandRect(Opening(kOpeningSwing), 0.));
+	}
+	const auto shadow = st::musicIslandShadow * IslandScale();
+	const auto geometry = outer.marginsAdded(
+		{ shadow, shadow, shadow, shadow }
+	).toAlignedRect().translated(_placedIn.topLeft());
+	if (this->geometry() != geometry) {
+		setGeometry(geometry);
+		if (isWindow() && isVisible()) {
+			// WHY: a window moves at once, its old picture must not be seen at the new place.
+			repaint();
+			return;
+		}
+	}
 	update();
 }
 
@@ -886,7 +962,64 @@ void MusicIsland::checkLiveAnimation() {
 }
 
 float64 MusicIsland::expandProgress() const {
-	return _expandAnimation.value(_expanded ? 1. : 0.);
+	return std::clamp(opening().content, 0., 1.);
+}
+
+MusicIsland::Opening MusicIsland::opening() const {
+	const auto value = [&](int index) {
+		return std::clamp(_springs[index].value, -0.05, kOpeningSwing);
+	};
+	auto result = Opening(0.);
+	result.width = value(0);
+	result.height = value(1);
+	result.content = value(2);
+	for (auto i = 0; i != kOpeningRows; ++i) {
+		result.rows[i] = value(3 + i);
+	}
+	return result;
+}
+
+bool MusicIsland::stepOpening(crl::time now) {
+	const auto seconds = std::clamp(
+		now - std::exchange(_openingStepped, now),
+		crl::time(0),
+		kLongestOpeningStep) / 1000.;
+	_openingTime += seconds;
+	const auto &look = kOpeningLooks[_openingStyle];
+	const auto &springs = _expanded ? look.open : look.close;
+	const auto target = _expanded ? 1. : 0.;
+	auto moves = false;
+	for (auto i = 0; i != int(_springs.size()); ++i) {
+		auto &spring = _springs[i];
+		if (_openingTime >= springs[i].delay) {
+			spring.target = target;
+		}
+		MoveSpring(
+			spring.value,
+			spring.speed,
+			spring.target,
+			springs[i],
+			seconds);
+		moves = moves || (spring.value != target) || (spring.speed != 0.);
+	}
+	return moves;
+}
+
+void MusicIsland::resetOpening() {
+	_expanded = false;
+	_expandAnimation.stop();
+	_openingMoves = false;
+	_springs = {};
+}
+
+// Plays the chosen animation from the start for the one who has just picked it.
+void MusicIsland::previewOpening() {
+	if (!_shown || _drag) {
+		return;
+	}
+	resetOpening();
+	_openingPreview.callOnce(kOpeningPreview);
+	updateExpanded();
 }
 
 float64 MusicIsland::shownProgress() const {
@@ -914,90 +1047,133 @@ void MusicIsland::refreshLyricsBox() {
 	_lyricsBox = shown;
 	_lyricsBoxFade.start([=] {
 		updatePosition();
-	}, from, shown ? 1. : 0., kExpandDuration, anim::easeOutCubic);
+	}, from, shown ? 1. : 0., kLyricsBoxDuration, anim::easeOutCubic);
 }
 
 bool MusicIsland::hasLyrics() const {
 	return _lyrics.hasData && !_lyrics.lines.empty();
 }
 
-QSize MusicIsland::islandSize(float64 expand) const {
-	const auto collapsed = CollapsedSize();
-	const auto expanded = ExpandedSize();
-	auto result = QSize(
-		anim::interpolate(collapsed.width(), expanded.width(), expand),
-		anim::interpolate(collapsed.height(), expanded.height(), expand));
-	const auto extra = float64(
-		st::musicIslandLyricsTop + st::musicIslandLyricsHeight);
-	result.setHeight(result.height() + int(base::SafeRound(
-		extra * expand * lyricsBoxProgress())));
-	return result;
+QSizeF MusicIsland::islandSize(
+		const Opening &opening,
+		float64 lyricsBox) const {
+	const auto pill = QSizeF(CollapsedSize());
+	const auto card = QSizeF(ExpandedSize());
+	const auto lyrics = lyricsBox
+		* (st::musicIslandLyricsTop + st::musicIslandLyricsHeight);
+	return QSizeF(
+		pill.width() + (card.width() - pill.width()) * opening.width,
+		pill.height()
+			+ (card.height() + lyrics - pill.height()) * opening.height);
 }
 
-QPoint MusicIsland::freeTopLeft(QSize outer) const {
-	const auto bounds = area();
+QRectF MusicIsland::islandRect(
+		const Opening &opening,
+		float64 lyricsBox) const {
+	const auto scale = IslandScale();
+	const auto at = [&](float64 open, float64 lyrics) {
+		// The island grows from its own spot: down at the top edge, both ways in the middle.
+		const auto size = islandSize(Opening(open), lyrics) * scale;
+		const auto along = [](float64 share, float64 free) {
+			return std::min(std::round(share * free), free);
+		};
+		return QPointF(
+			along(_anchor.x(), std::max(_placedIn.width() - size.width(), 0.)),
+			along(
+				_anchor.y(),
+				std::max(_placedIn.height() - size.height(), 0.)));
+	};
+	const auto pill = at(0., 0.);
+	const auto card = at(1., 0.) * (1. - lyricsBox) + at(1., 1.) * lyricsBox;
+	return QRectF(
+		QPointF(
+			pill.x() + (card.x() - pill.x()) * opening.width,
+			pill.y() + (card.y() - pill.y()) * opening.height),
+		islandSize(opening, lyricsBox) * scale);
+}
+
+QPointF MusicIsland::savedAnchor(QSize place) const {
+	const auto scale = IslandScale();
+	const auto pill = islandSize(Opening(0.), 0.) * scale;
 	const auto margin = std::max(0, int(st::musicIslandShadow / 2));
-	const auto collapsed = CollapsedOuterSize();
+	const auto share = [&](int stored, int full, float64 size) {
+		const auto free = full - size;
+		if (free <= 0.) {
+			return 0.;
+		}
+		// The corners from the settings keep a gap, a dropped island may stand at the very edge.
+		const auto gap = margin + st::musicIslandShadow * scale;
+		const auto start = (stored <= 0)
+			? gap
+			: (stored >= 1000)
+			? (free - gap)
+			: (margin + stored / 1000. * (full - 2 * margin) - size / 2.);
+		return std::clamp(start / free, 0., 1.);
+	};
 	const auto &settings = WhiteSettings::getInstance();
-	const auto place = [&](int stored, int full, int pill, int size) {
-		const auto span = std::max(1, full - 2 * margin);
-		const auto norm = std::clamp(stored, 0, 1000) / 1000.;
-		const auto center = std::clamp(
-			margin + int(base::SafeRound(norm * span)),
-			margin + pill / 2,
-			std::max(margin + pill / 2, full - margin - pill + pill / 2));
-		const auto start = center - pill / 2;
-		return (center < full / 2) ? start : (start + pill - size);
-	};
-	return bounds.topLeft() + QPoint(
-		place(
-			settings.musicIslandFreeX(),
-			bounds.width(),
-			collapsed.width(),
-			outer.width()),
-		place(
-			settings.musicIslandFreeY(),
-			bounds.height(),
-			collapsed.height(),
-			outer.height()));
+	return QPointF(
+		share(settings.musicIslandFreeX(), place.width(), pill.width()),
+		share(settings.musicIslandFreeY(), place.height(), pill.height()));
 }
 
-void MusicIsland::saveFreePosition(QPoint topLeft, const QRect &area) {
-	const auto local = topLeft - area.topLeft();
-	// WHY: the stored point is the collapsed pill's center; the card grows
-	// from the nearest window edge, so drop spot == collapsed spot.
+void MusicIsland::saveAnchor(QPointF anchor, QSize place) {
+	const auto pill = islandSize(Opening(0.), 0.) * IslandScale();
 	const auto margin = std::max(0, int(st::musicIslandShadow / 2));
-	const auto collapsed = CollapsedOuterSize();
-	const auto stored = [&](int start, int size, int full, int pill) {
-		const auto fromStart = start + pill / 2;
-		const auto fromEnd = start + size - pill + pill / 2;
-		const auto startValid = (fromStart < full / 2);
-		const auto endValid = (fromEnd >= full / 2);
-		const auto center = (startValid && endValid)
-			? ((start + size / 2 < full / 2) ? fromStart : fromEnd)
-			: startValid
-			? fromStart
-			: fromEnd;
-		return PercentNominal(
-			center - margin,
-			std::max(1, full - 2 * margin));
+	const auto stored = [&](float64 share, int full, float64 size) {
+		const auto center = share * std::max(full - size, 0.) + size / 2.;
+		const auto value = 1000. * (center - margin)
+			/ std::max(full - 2 * margin, 1);
+		// Rounded towards the edge, or the island would leave it by a pixel.
+		return std::clamp(int((share <= 0.)
+			? std::floor(value)
+			: (share >= 1.)
+			? std::ceil(value)
+			: std::round(value)), 1, 999);
 	};
-	const auto x = stored(local.x(), width(), area.width(), collapsed.width());
-	const auto y = stored(local.y(), height(), area.height(), collapsed.height());
-	auto &islandSettings = WhiteSettings::getInstance();
-	islandSettings.setMusicIslandPosition(4);
-	islandSettings.setMusicIslandFreeX(x);
-	islandSettings.setMusicIslandFreeY(y);
+	auto &settings = WhiteSettings::getInstance();
+	settings.setMusicIslandPosition(4);
+	settings.setMusicIslandFreeX(
+		stored(anchor.x(), place.width(), pill.width()));
+	settings.setMusicIslandFreeY(
+		stored(anchor.y(), place.height(), pill.height()));
 }
 
-MusicIsland::Layout MusicIsland::computeLayout(float64 expand) const {
+QPointF MusicIsland::draggedAnchor(QPoint point, QSize place) const {
+	const auto size = islandSize(opening(), lyricsBoxProgress())
+		* IslandScale();
+	const auto share = [](float64 start, float64 free) {
+		return (free > 0.) ? std::clamp(start / free, 0., 1.) : 0.;
+	};
+	return QPointF(
+		share(
+			point.x() - _grab.x() * size.width(),
+			place.width() - size.width()),
+		share(
+			point.y() - _grab.y() * size.height(),
+			place.height() - size.height()));
+}
+
+void MusicIsland::dragTo(QPoint global) {
+	_dragPoint = global;
+	const auto screen = isWindow() ? ScreenAt(global) : nullptr;
+	_placedIn = screen ? screen->availableGeometry() : area();
+	const auto point = (isWindow() || !_home)
+		? global
+		: _home->mapFromGlobal(global);
+	_anchor = draggedAnchor(point - _placedIn.topLeft(), _placedIn.size());
+	updatePosition();
+}
+
+MusicIsland::Layout MusicIsland::computeLayout(const Opening &opening) const {
 	auto result = Layout();
-	const auto shadow = float64(st::musicIslandShadow);
-	const auto size = islandSize(expand);
-	result.island = QRectF(shadow, shadow, size.width(), size.height());
+	const auto place = islandRect(opening, lyricsBoxProgress());
+	const auto expand = opening.content;
+	result.island = QRectF(
+		(place.topLeft() + _placedIn.topLeft() - pos()) / IslandScale(),
+		islandSize(opening, lyricsBoxProgress()));
 	result.radius = st::musicIslandCollapsedRadius
 		+ (st::musicIslandExpandedRadius - st::musicIslandCollapsedRadius)
-			* expand;
+			* std::clamp(expand, 0., 1.);
 
 	const auto origin = result.island.topLeft();
 	const auto islandWidth = result.island.width();
@@ -1030,11 +1206,11 @@ MusicIsland::Layout MusicIsland::computeLayout(float64 expand) const {
 	const auto bars = st::musicIslandEqualizerCount;
 	const auto equalizerWidth = bars * st::musicIslandEqualizerWidth
 		+ (bars - 1) * st::musicIslandEqualizerSkip;
-	const auto equalizerRight = collapsed.width()
-		- collapsedPadding
-		- st::musicIslandEqualizerSkipRight;
+	const auto equalizerSkip = collapsedPadding
+		+ st::musicIslandEqualizerSkipRight
+		+ equalizerWidth;
 	const auto equalizer = QRectF(
-		equalizerRight - equalizerWidth,
+		islandWidth - equalizerSkip,
 		collapsedPadding
 			+ (collapsedContent - st::musicIslandEqualizerHeight) / 2.,
 		equalizerWidth,
@@ -1042,7 +1218,8 @@ MusicIsland::Layout MusicIsland::computeLayout(float64 expand) const {
 
 	const auto collapsedTextX = collapsedCover.right()
 		+ st::musicIslandTextSkip;
-	const auto collapsedTextWidth = equalizer.left()
+	const auto collapsedTextWidth = collapsed.width()
+		- equalizerSkip
 		- st::musicIslandTextSkip
 		- collapsedTextX;
 	const auto collapsedBlock = titleHeight + performerSkip + performerHeight;
@@ -1170,13 +1347,11 @@ MusicIsland::Layout MusicIsland::computeLayout(float64 expand) const {
 			? st::musicIslandSeekHeightOver
 			: st::musicIslandSeekHeight);
 	const auto timeHeight = float64(TimeStyle().font->height);
-	const auto lyricsShare = expand * lyricsBoxProgress();
-	const auto lyricsExtra = lyricsShare
-		* (st::musicIslandLyricsTop + st::musicIslandLyricsHeight);
-	const auto timesTop = islandHeight
+	const auto timesTop = ExpandedSize().height()
 		- st::musicIslandExpandedPaddingBottom
 		- timeHeight
-		- lyricsExtra;
+		+ coverLocal.bottom()
+		- cover.bottom();
 	const auto seekCenter = volumeRowTop
 		+ volumeIconSize
 		+ st::musicIslandSeekTop
@@ -1193,14 +1368,14 @@ MusicIsland::Layout MusicIsland::computeLayout(float64 expand) const {
 			padding,
 			lyricsTop,
 			islandWidth - 2 * padding,
-			st::musicIslandLyricsHeight * lyricsShare).translated(origin);
+			st::musicIslandLyricsHeight * lyricsBoxProgress()).translated(origin);
 	}
 
 	const auto progressInset = float64(st::musicIslandCollapsedRadius) / 2.;
 	result.collapsedProgress = QRectF(
 		progressInset,
-		collapsed.height() - collapsedPadding + 1,
-		collapsed.width() - 2 * progressInset,
+		islandHeight - collapsedPadding + 1,
+		islandWidth - 2 * progressInset,
 		2.).translated(origin);
 
 	result.cover = coverLocal.translated(origin);
@@ -1511,8 +1686,8 @@ void MusicIsland::activate(Part part, QPoint onPoint) {
 		const auto &settings = WhiteSettings::getInstance();
 		const auto mode = settings.musicIslandExpandMode();
 		const auto expanded = expandProgress() > 0.85;
-		const auto inTitleZone = computeLayout(
-			expandProgress()).titleZone.contains(QPointF(onPoint));
+		const auto inTitleZone = computeLayout(opening()).titleZone.contains(
+			QPointF(onPoint) / IslandScale());
 		const auto opensTrack = settings.musicIslandClickOpensTrack();
 
 		if (mode == 0) {
@@ -1551,8 +1726,8 @@ void MusicIsland::hintLockedPosition() {
 	const auto baseId = Lang::GetInstance().baseId();
 	const auto ru = id.startsWith(u"ru"_q) || baseId.startsWith(u"ru"_q);
 	_controller->uiShow()->showToast(ru
-		? QString::fromUtf8("Позиция островка зафиксирована — выключите «Зафиксировать позицию» в настройках Whitegram")
-		: QString("The island position is locked — turn off “Lock the position” in Whitegram settings"));
+		? QString::fromUtf8("Островок закреплён. Чтобы открепить, нажмите на него правой кнопкой мыши.")
+		: QString("The island is locked in place. Right-click it to unlock."));
 }
 
 void MusicIsland::showTrackMessage() {
@@ -1663,7 +1838,7 @@ const style::icon &MusicIsland::volumeIcon() const {
 
 float64 MusicIsland::volumeProgressFor(QPoint point) const {
 	point = (QPointF(point) / IslandScale()).toPoint();
-	const auto layout = computeLayout(expandProgress());
+	const auto layout = computeLayout(opening());
 	if (layout.volume.width() <= 0.) {
 		return 0.;
 	}
@@ -1676,7 +1851,7 @@ float64 MusicIsland::volumeProgressFor(QPoint point) const {
 MusicIsland::Part MusicIsland::partAt(QPoint point) const {
 	point = (QPointF(point) / IslandScale()).toPoint();
 	const auto expand = expandProgress();
-	const auto layout = computeLayout(expand);
+	const auto layout = computeLayout(opening());
 	if (!layout.island.contains(QPointF(point))) {
 		return Part::None;
 	}
@@ -1734,7 +1909,7 @@ MusicIsland::Part MusicIsland::partAt(QPoint point) const {
 
 float64 MusicIsland::seekProgressFor(QPoint point) const {
 	point = (QPointF(point) / IslandScale()).toPoint();
-	const auto layout = computeLayout(expandProgress());
+	const auto layout = computeLayout(opening());
 	if (layout.seek.width() <= 0.) {
 		return 0.;
 	}
@@ -1752,8 +1927,9 @@ void MusicIsland::paintEvent(QPaintEvent *e) {
 	auto p = QPainter(this);
 	auto hq = PainterHighQualityEnabler(p);
 
+	const auto open = opening();
 	const auto expand = expandProgress();
-	const auto layout = computeLayout(expand);
+	const auto layout = computeLayout(open);
 
 	p.scale(IslandScale(), IslandScale());
 	p.setOpacity(shown);
@@ -1769,22 +1945,47 @@ void MusicIsland::paintEvent(QPaintEvent *e) {
 	paintBackground(p, layout);
 	paintCoverArt(p, layout);
 	paintTexts(p, layout, expand);
-	if (expand > 0.) {
-		paintControls(p, layout, expand);
-		paintModes(p, layout, std::clamp((expand - 0.4) / 0.6, 0., 1.));
-		paintVolume(p, layout, expand);
-		paintSeek(p, layout, expand);
-		paintTimes(p, layout, expand);
-		if (lyricsPanelVisible(expand)) {
-			paintLyrics(p, layout, expand);
-		}
+	p.save();
+	if (_openingMoves) {
+		// The rows are already at their places while the island is still too small for them.
+		auto path = QPainterPath();
+		path.addRoundedRect(layout.island, layout.radius, layout.radius);
+		p.setClipPath(path, Qt::IntersectClip);
 	}
-	if (expand < 1.) {
+	const auto rise = kOpeningLooks[_openingStyle].rise;
+	const auto paintRow = [&](int index, auto &&paint) {
+		const auto share = open.rows[index];
+		if (share > 0.) {
+			p.translate(0., (1. - share) * rise);
+			paint(std::min(share, 1.));
+			p.translate(0., (share - 1.) * rise);
+		}
+	};
+	paintRow(0, [&](float64 opacity) {
+		paintControls(p, layout, opacity);
+		paintModes(p, layout, opacity);
+	});
+	paintRow(1, [&](float64 opacity) {
+		paintVolume(p, layout, opacity);
+	});
+	paintRow(2, [&](float64 opacity) {
+		paintSeek(p, layout, opacity);
+		paintTimes(p, layout, opacity);
+	});
+	paintRow(3, [&](float64 opacity) {
+		if (lyricsPanelVisible(opacity)) {
+			paintLyrics(p, layout, opacity);
+		}
+	});
+	// The pill's own marks are gone before the card's buttons come to their place.
+	const auto pill = 1. - 2. * expand;
+	if (pill > 0.) {
 		if (WhiteSettings::getInstance().musicIslandEqualizer()) {
-			paintEqualizer(p, layout, 1. - expand);
+			paintEqualizer(p, layout, pill);
 		}
-		paintCollapsedProgress(p, layout, 1. - expand);
+		paintCollapsedProgress(p, layout, pill);
 	}
+	p.restore();
 }
 
 void MusicIsland::paintShadow(QPainter &p, const Layout &layout) const {
@@ -1815,8 +2016,8 @@ void MusicIsland::paintBackground(QPainter &p, const Layout &layout) {
 			this,
 			QRectF(
 				layout.island.topLeft() * scale,
-				layout.island.size() * scale).toAlignedRect(),
-			int(base::SafeRound(layout.radius * scale)));
+				layout.island.size() * scale),
+			layout.radius * scale);
 		p.restore();
 	}
 	// On glass the island's own colour is only a tint over the blurred chat.
@@ -2003,9 +2204,12 @@ void MusicIsland::paintTexts(
 		return;
 	}
 	const auto now = crl::now();
-	const auto left = int(base::SafeRound(layout.title.x()));
-	const auto titleTop = int(base::SafeRound(layout.title.y()));
-	const auto lineTop = int(base::SafeRound(layout.performer.y()));
+	const auto snapped = [&](float64 value) {
+		return _openingMoves ? value : base::SafeRound(value);
+	};
+	const auto left = snapped(layout.title.x());
+	const auto titleTop = snapped(layout.title.y());
+	const auto lineTop = snapped(layout.performer.y());
 	const auto opacity = p.opacity();
 
 	const auto draw = [&](
@@ -2033,7 +2237,7 @@ void MusicIsland::paintTexts(
 			const QColor &beforeColor,
 			const Ui::Text::String &after,
 			const QColor &afterColor,
-			QRect rect,
+			QRectF rect,
 			float64 progress,
 			QPointF travel,
 			float64 share) {
@@ -2059,15 +2263,15 @@ void MusicIsland::paintTexts(
 	const auto track = _trackFade.value(1.);
 
 	const auto titleHeight = TitleStyle().font->height;
-	const auto titleRect = QRect(left, titleTop, width, titleHeight + 2);
+	const auto titleRect = QRectF(left, titleTop, width, titleHeight + 2);
 	const auto full = _title.maxWidth();
-	if (full > width && expand > 0.99 && track >= 1.) {
+	if (full > width && _expanded && !_openingMoves && track >= 1.) {
 		const auto offset = MarqueeOffset(full - width, now - _marqueeStart);
 		p.save();
 		p.setClipRect(titleRect, Qt::IntersectClip);
 		p.setPen(titleFg());
 		_title.draw(p, {
-			.position = QPoint(left - int(base::SafeRound(offset)), titleTop),
+			.position = QPoint(int(left - base::SafeRound(offset)), int(titleTop)),
 			.availableWidth = full,
 			.now = now,
 		});
@@ -2086,7 +2290,7 @@ void MusicIsland::paintTexts(
 
 	// Collapsed the island shows the sung line, expanded the performer.
 	const auto lineHeight = PerformerStyle().font->height + 2;
-	const auto lineRect = QRect(left, lineTop, width, lineHeight);
+	const auto lineRect = QRectF(left, lineTop, width, lineHeight);
 	const auto captionFade = _captionFade.value(1.);
 	const auto lyric = _caption.lyric || (captionFade < 1.);
 	const auto captionShare = lyric ? std::clamp(1. - 2. * expand, 0., 1.) : 0.;
@@ -2413,36 +2617,63 @@ void MusicIsland::watchMenu() {
 }
 
 void MusicIsland::contextMenuEvent(QContextMenuEvent *e) {
-	if (!_shown
-		|| _drag
-		|| !_controller->isPrimary()
-		|| partAt(e->pos()) == Part::None) {
+	if (!_shown || _drag || partAt(e->pos()) == Part::None) {
 		return;
 	}
 	const auto id = Lang::GetInstance().id();
 	const auto baseId = Lang::GetInstance().baseId();
 	const auto ru = id.startsWith(u"ru"_q) || baseId.startsWith(u"ru"_q);
 	const auto onTop = isWindow();
+	const auto locked = WhiteSettings::getInstance().musicIslandLocked();
 	_menu = base::make_unique_q<Ui::PopupMenu>(
 		this,
 		st::popupMenuWithIcons);
 	_menu->addAction(
-		(onTop
-			? (ru
-				? QString::fromUtf8("Вернуть в Telegram")
-				: QString("Return to Telegram"))
+		(locked
+			? (ru ? QString::fromUtf8("Открепить") : QString("Unlock"))
 			: (ru
-				? QString::fromUtf8("Поверх всех окон")
-				: QString("On top of all windows"))),
-		[=] {
-			// WHY: the switch replaces the native window that owns this menu.
-			crl::on_main(this, [=] {
-				Whitegram::Music::UpdateStyle([&](auto &style) {
-					style.islandOnTop = !onTop;
+				? QString::fromUtf8("Закрепить на месте")
+				: QString("Lock in place"))),
+		[=] { WhiteSettings::getInstance().setMusicIslandLocked(!locked); },
+		&st::menuIconLock);
+	if (_controller->isPrimary()) {
+		_menu->addAction(
+			(onTop
+				? (ru
+					? QString::fromUtf8("Вернуть в Telegram")
+					: QString("Return to Telegram"))
+				: (ru
+					? QString::fromUtf8("Поверх всех окон")
+					: QString("On top of all windows"))),
+			[=] {
+				// WHY: the switch replaces the native window that owns this menu.
+				crl::on_main(this, [=] {
+					Whitegram::Music::UpdateStyle([&](auto &style) {
+						style.islandOnTop = !onTop;
+					});
 				});
-			});
+			},
+			onTop ? &st::menuIconUnpin : &st::menuIconPin);
+	}
+	const auto add = Ui::Menu::CreateAddActionCallback(_menu.get());
+	add({
+		.text = (ru
+			? QString::fromUtf8("Анимация раскрытия")
+			: QString("Opening animation")),
+		.handler = nullptr,
+		.icon = &st::menuIconExpand,
+		.fillSubmenu = [&](not_null<Ui::PopupMenu*> menu) {
+			auto index = 0;
+			for (const auto &name : Whitegram::Music::IslandOpeningNames(ru)) {
+				menu->addAction(name, [=] {
+					Whitegram::Music::UpdateStyle([&](auto &style) {
+						style.islandOpening = index;
+					});
+				}, (index == _openingStyle) ? &st::mediaPlayerMenuCheck : nullptr);
+				++index;
+			}
 		},
-		onTop ? &st::menuIconUnpin : &st::menuIconPin);
+	});
 	watchMenu();
 	_menu->popup(e->globalPos());
 	updateExpanded();
@@ -2494,7 +2725,7 @@ void MusicIsland::showOrderMenu() {
 	};
 	add(Media::OrderMode::Reverse);
 	add(Media::OrderMode::Shuffle);
-	showMenuBelow(computeLayout(expandProgress()).order);
+	showMenuBelow(computeLayout(opening()).order);
 }
 
 void MusicIsland::showSpeedMenu() {
@@ -2516,7 +2747,7 @@ void MusicIsland::showSpeedMenu() {
 			})
 		),
 		crl::guard(this, [=](float64 speed) { applySpeed(speed); }));
-	showMenuBelow(computeLayout(expandProgress()).speed);
+	showMenuBelow(computeLayout(opening()).speed);
 }
 
 void MusicIsland::paintVolume(
@@ -2673,10 +2904,10 @@ void MusicIsland::mousePressEvent(QMouseEvent *e) {
 		return;
 	}
 	_down = true;
-	_downPoint = e->pos();
 	_downGlobalPoint = e->globalPos();
-	_lastMousePos = e->globalPos();
-	_dragStartPosition = pos();
+	const auto island = islandRect(opening(), lyricsBoxProgress());
+	const auto point = e->pos() + pos() - _placedIn.topLeft() - island.topLeft();
+	_grab = QPointF(point.x() / island.width(), point.y() / island.height());
 	if (_pressedPart == Part::Seek) {
 		_seeking = true;
 		_keepExpandedAfterSeek = true;
@@ -2711,7 +2942,7 @@ void MusicIsland::mouseMoveEvent(QMouseEvent *e) {
 	if (!_drag
 		&& _down
 		&& ((_pressedPart == Part::Body) || (_pressedPart == Part::Cover))
-		&& ((e->pos() - _downPoint).manhattanLength()
+		&& ((e->globalPos() - _downGlobalPoint).manhattanLength()
 			> QApplication::startDragDistance())) {
 		if (WhiteSettings::getInstance().musicIslandLocked()) {
 			hintLockedPosition();
@@ -2727,15 +2958,7 @@ void MusicIsland::mouseMoveEvent(QMouseEvent *e) {
 	}
 
 	if (_drag) {
-		// Drag the island by its grabbed point, not by its top-left: the
-		// widget can resize (expand) mid-drag, and the anchor keeps the pill
-		// under the finger instead of leaping under the mouse.
-		auto target = _dragStartPosition + (e->globalPos() - _downGlobalPoint);
-		const auto screen = isWindow() ? ScreenAt(e->globalPos()) : nullptr;
-		move(ClampedTopLeft(
-			target,
-			size(),
-			screen ? screen->availableGeometry() : area()));
+		dragTo(e->globalPos());
 		return;
 	}
 
@@ -2785,27 +3008,27 @@ void MusicIsland::mouseReleaseEvent(QMouseEvent *e) {
 		updateHovered(releasePoint);
 		return;
 	} else if (_drag) {
-		_drag = false;
 		if (_mouseGrabbed) {
 			_mouseGrabbed = false;
 			releaseMouse();
 		}
+		const auto cursor = e->globalPos();
 		if (isWindow()) {
-			dropOverWindows(pos(), e->globalPos());
+			dropOverWindows(cursor);
 		} else if (_home
 			&& _controller->isPrimary()
 			&& !_home->window()->frameGeometry().marginsAdded(
 				QMargins(1, 1, 1, 1) * style::ConvertScale(kTakeOutDistance)
-			).contains(e->globalPos())) {
-			const auto cursor = e->globalPos();
-			const auto topLeft = cursor - _downPoint;
+			).contains(cursor)) {
 			// WHY: the switch replaces the native window that is handling this event.
 			crl::on_main(this, [=] {
-				dropOverWindows(topLeft, cursor);
+				dropOverWindows(cursor);
 			});
 		} else {
-			saveFreePosition(pos(), area());
+			saveAnchor(_anchor, _placedIn.size());
 		}
+		// WHY: the two coordinates are saved one by one, the island must not follow the first alone.
+		_drag = false;
 		updatePosition();
 		updateHovered(mapFromGlobal(QCursor::pos()));
 		return;
@@ -2816,15 +3039,14 @@ void MusicIsland::mouseReleaseEvent(QMouseEvent *e) {
 	update();
 }
 
-void MusicIsland::dropOverWindows(QPoint topLeft, QPoint cursor) {
+void MusicIsland::dropOverWindows(QPoint cursor) {
 	const auto screen = ScreenAt(cursor);
 	if (!screen) {
 		return;
 	}
 	const auto place = screen->availableGeometry();
-	const auto target = ClampedTopLeft(topLeft, size(), place);
 	// WHY: the switch collapses the island, so its place is saved at the dropped size.
-	saveFreePosition(target, place);
+	saveAnchor(draggedAnchor(cursor - place.topLeft(), place.size()), place.size());
 	Whitegram::Music::UpdateStyle([&](auto &style) {
 		style.islandOnTop = true;
 		style.islandScreen = screen->name();
@@ -3470,10 +3692,10 @@ void MusicIsland::pollHover() {
 	// state from flapping at the edges.
 	// WHY: layout rects are unscaled, the widget follows the size setting.
 	const auto point = QPointF(mapFromGlobal(QCursor::pos())) / IslandScale();
-	const auto progress = expandProgress();
-	const auto collapsed = computeLayout(0.).island.marginsAdded(
+	const auto collapsed = computeLayout(Opening(0.)).island.marginsAdded(
 		QMarginsF(10., 8., 10., 8.));
-	auto current = computeLayout(progress).island;
+	const auto island = computeLayout(opening()).island;
+	auto current = island;
 	if (_hovered) {
 		current = current.marginsAdded(QMarginsF(28., 20., 28., 20.));
 	}
@@ -3486,7 +3708,7 @@ void MusicIsland::pollHover() {
 	_hovered = hovered;
 	if (!hovered
 		&& _hoveredPart != Part::None
-		&& !computeLayout(progress).island.contains(QPointF(point))) {
+		&& !island.contains(QPointF(point))) {
 		_hoveredPart = Part::None;
 		updateCursor();
 	}

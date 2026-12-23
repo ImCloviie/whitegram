@@ -54,6 +54,8 @@ public:
 
 	void setCloseCallback(Fn<void()> callback);
 	void setShowItemCallback(Fn<void(not_null<const HistoryItem*>)> callback);
+	void setSongReplacedCallback(Fn<bool()> callback);
+	void checkForTypeChange();
 	void stopAndClose();
 	void setShadowGeometryToLeft(int x, int y, int w, int h);
 	void hideShadowAndDropdowns();
@@ -104,7 +106,6 @@ private:
 	bool hasPlaybackSpeedControl() const;
 	void updateVolumeToggleIcon();
 
-	void checkForTypeChange();
 	void setType(AudioMsgId::Type type);
 	void handleSongUpdate(const TrackState &state);
 	void handleSongChange();
@@ -136,6 +137,7 @@ private:
 	bool _voiceIsActive = false;
 	Fn<void()> _closeCallback;
 	Fn<void(not_null<const HistoryItem*>)> _showItemCallback;
+	Fn<bool()> _songReplacedCallback;
 
 	bool _labelsOver = false;
 	bool _labelsDown = false;
